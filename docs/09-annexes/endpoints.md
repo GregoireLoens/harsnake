@@ -1,0 +1,223 @@
+# Référence des endpoints HTTP
+
+> 198 endpoints déclarés dans `packages/protocol/src/groups/` (hors WebSocket).
+> Les chemins sont relatifs à l'origine du serveur. `Location.response` enveloppe souvent `{ location, data }`.
+
+| Méthode | Chemin | Nom | Groupe |
+| --- | --- | --- | --- |
+| `GET` | `/api/agent` | `agent.list` | `agent.ts` |
+| `GET` | `/api/agent/:agentID` | `agent.get` | `agent.ts` |
+| `GET` | `/api/command` | `command.list` | `command.ts` |
+| `GET` | `/api/config` | `config.get` | `config.ts` |
+| `GET` | `/api/config/shell` | `config.shells` | `config.ts` |
+| `GET` | `/api/credential` | `credential.list` | `credential.ts` |
+| `POST` | `/api/credential` | `credential.create` | `credential.ts` |
+| `PATCH` | `/api/credential/:credentialID` | `credential.update` | `credential.ts` |
+| `DELETE` | `/api/credential/:credentialID` | `credential.remove` | `credential.ts` |
+| `POST` | `/api/credential/:credentialID/activate` | `credential.activate` | `credential.ts` |
+| `POST` | `/api/debug/heap-dump` | `debug.heapDump` | `debug.ts` |
+| `GET` | `/api/debug/location` | `debug.location` | `debug.ts` |
+| `DELETE` | `/api/debug/location` | `debug.location.evict` | `debug.ts` |
+| `GET` | `/api/event` | `event.subscribe` | `event.ts` |
+| `GET` | `/api/experimental/artifacts` | `artifacts.list` | `artifact.ts` |
+| `POST` | `/api/experimental/artifacts` | `artifacts.create` | `artifact.ts` |
+| `GET` | `/api/experimental/artifacts/:artifactID` | `artifacts.get` | `artifact.ts` |
+| `PATCH` | `/api/experimental/artifacts/:artifactID` | `artifacts.update` | `artifact.ts` |
+| `DELETE` | `/api/experimental/artifacts/:artifactID` | `artifacts.delete` | `artifact.ts` |
+| `GET` | `/api/experimental/artifacts/:artifactID/view/*` | `artifacts.view` | `artifact.ts` |
+| `GET` | `/api/experimental/artifacts/providers` | `artifacts.providers` | `artifact.ts` |
+| `POST` | `/api/experimental/automation` | `automation.create` | `automation.ts` |
+| `GET` | `/api/experimental/automation` | `automation.list` | `automation.ts` |
+| `GET` | `/api/experimental/automation/:automationID` | `automation.get` | `automation.ts` |
+| `DELETE` | `/api/experimental/automation/:automationID` | `automation.delete` | `automation.ts` |
+| `POST` | `/api/experimental/automation/:automationID/pause` | `automation.pause` | `automation.ts` |
+| `POST` | `/api/experimental/automation/:automationID/resume` | `automation.resume` | `automation.ts` |
+| `POST` | `/api/experimental/automation/:automationID/run` | `automation.run` | `automation.ts` |
+| `GET` | `/api/experimental/blob` | `blob.list` | `blob.ts` |
+| `POST` | `/api/experimental/blob` | `blob.create` | `blob.ts` |
+| `GET` | `/api/experimental/blob/:blobID` | `blob.get` | `blob.ts` |
+| `PATCH` | `/api/experimental/blob/:blobID` | `blob.update` | `blob.ts` |
+| `DELETE` | `/api/experimental/blob/:blobID` | `blob.remove` | `blob.ts` |
+| `GET` | `/api/experimental/blob/:blobID/content` | `blob.content` | `blob.ts` |
+| `PATCH` | `/api/experimental/config` | `config.update` | `config.ts` |
+| `GET` | `/api/experimental/flag` | `experimental.flag.get` | `flag.ts` |
+| `POST` | `/api/experimental/fs/watch` | `fs.watch` | `fs.ts` |
+| `DELETE` | `/api/experimental/fs/watch` | `fs.unwatch` | `fs.ts` |
+| `POST` | `/api/experimental/fs/write` | `fs.write` | `fs.ts` |
+| `POST` | `/api/experimental/generate` | `generate.textLegacy` | `generate.ts` |
+| `POST` | `/api/experimental/generate/decisions` | `generate.decisions` | `generate.ts` |
+| `POST` | `/api/experimental/generate/image` | `generate.image` | `generate.ts` |
+| `POST` | `/api/experimental/generate/text` | `generate.text` | `generate.ts` |
+| `POST` | `/api/experimental/generate/video` | `generate.video.create` | `generate.ts` |
+| `GET` | `/api/experimental/generate/video/:id` | `generate.video.get` | `generate.ts` |
+| `POST` | `/api/experimental/integration/wellknown` | `integration.wellknown.add` | `integration.ts` |
+| `GET` | `/api/experimental/job` | `job.list` | `job.ts` |
+| `POST` | `/api/experimental/job/:id/cancel` | `job.cancel` | `job.ts` |
+| `GET` | `/api/experimental/machine` | `machine.list` | `machine.ts` |
+| `POST` | `/api/experimental/machine` | `machine.add` | `machine.ts` |
+| `DELETE` | `/api/experimental/machine/:name` | `machine.remove` | `machine.ts` |
+| `POST` | `/api/experimental/machine/:name/update` | `machine.update` | `machine.ts` |
+| `GET` | `/api/experimental/machine/file/list` | `machine.file.list` | `machine.ts` |
+| `POST` | `/api/experimental/machine/file/ticket` | `machine.file.ticket` | `machine.ts` |
+| `PUT` | `/api/experimental/mcp/:server` | `mcp.add` | `mcp.ts` |
+| `DELETE` | `/api/experimental/mcp/:server` | `mcp.remove` | `mcp.ts` |
+| `POST` | `/api/experimental/mcp/:server/app/call` | `mcp.app.call` | `mcp.ts` |
+| `POST` | `/api/experimental/mcp/:server/app/resource` | `mcp.app.resource` | `mcp.ts` |
+| `POST` | `/api/experimental/mcp/:server/connect` | `mcp.connect` | `mcp.ts` |
+| `POST` | `/api/experimental/mcp/:server/disconnect` | `mcp.disconnect` | `mcp.ts` |
+| `GET` | `/api/experimental/media/:hash` | `media.get` | `media.ts` |
+| `GET` | `/api/experimental/migration/v1` | `migration.v1.status` | `migration.ts` |
+| `GET` | `/api/experimental/persistent-pty/:ptyID` | `persistentPty.get` | `persistent-pty.ts` |
+| `PUT` | `/api/experimental/persistent-pty/:ptyID` | `persistentPty.update` | `persistent-pty.ts` |
+| `DELETE` | `/api/experimental/persistent-pty/:ptyID` | `persistentPty.remove` | `persistent-pty.ts` |
+| `POST` | `/api/experimental/persistent-pty/:ptyID/connect-token` | `persistentPty.connectToken` | `persistent-pty.ts` |
+| `GET` | `/api/experimental/persistent-pty/:ptyID/snapshot` | `persistentPty.snapshot` | `persistent-pty.ts` |
+| `POST` | `/api/experimental/persistent-pty/handoff` | `persistentPty.handoff` | `persistent-pty.ts` |
+| `POST` | `/api/experimental/persistent-pty/shutdown` | `persistentPty.shutdown` | `persistent-pty.ts` |
+| `GET` | `/api/experimental/push` | `push.get` | `push.ts` |
+| `PUT` | `/api/experimental/push/device/:deviceID` | `push.device.register` | `push.ts` |
+| `DELETE` | `/api/experimental/push/device/:deviceID` | `push.device.remove` | `push.ts` |
+| `PATCH` | `/api/experimental/push/device/:deviceID` | `push.device.update` | `push.ts` |
+| `PUT` | `/api/experimental/push/device/:deviceID/session/:sessionID` | `push.device.session.set` | `push.ts` |
+| `DELETE` | `/api/experimental/push/device/:deviceID/session/:sessionID` | `push.device.session.remove` | `push.ts` |
+| `PUT` | `/api/experimental/push/session/:sessionID` | `push.session.set` | `push.ts` |
+| `DELETE` | `/api/experimental/push/session/:sessionID` | `push.session.remove` | `push.ts` |
+| `PUT` | `/api/experimental/push/settings` | `push.settings.set` | `push.ts` |
+| `GET` | `/api/experimental/secret` | `secret.list` | `env-secret.ts` |
+| `PUT` | `/api/experimental/secret` | `secret.set` | `env-secret.ts` |
+| `DELETE` | `/api/experimental/secret` | `secret.remove` | `env-secret.ts` |
+| `GET` | `/api/experimental/session/:sessionID/context/raw` | `session.contextRaw` | `session.ts` |
+| `GET` | `/api/experimental/session/:sessionID/context/usage` | `session.contextUsage` | `session.ts` |
+| `GET` | `/api/experimental/session/:sessionID/export` | `session.export` | `session.ts` |
+| `GET` | `/api/experimental/session/:sessionID/instructions/entries` | `session.instructions.entry.list` | `session.ts` |
+| `PUT` | `/api/experimental/session/:sessionID/instructions/entries/:key` | `session.instructions.entry.put` | `session.ts` |
+| `DELETE` | `/api/experimental/session/:sessionID/instructions/entries/:key` | `session.instructions.entry.remove` | `session.ts` |
+| `GET` | `/api/experimental/session/:sessionID/log` | `session.log` | `session.ts` |
+| `POST` | `/api/experimental/session/:sessionID/skill` | `session.skill` | `session.ts` |
+| `GET` | `/api/experimental/session/:sessionID/terminal` | `persistentPty.list` | `persistent-pty.ts` |
+| `POST` | `/api/experimental/session/:sessionID/terminal` | `persistentPty.create` | `persistent-pty.ts` |
+| `GET` | `/api/experimental/session/:sessionID/terminal/read` | `persistentPty.read` | `persistent-pty.ts` |
+| `POST` | `/api/experimental/session/:sessionID/wait` | `session.wait` | `session.ts` |
+| `POST` | `/api/experimental/session/import` | `session.import` | `session.ts` |
+| `GET` | `/api/experimental/session/stats` | `session.stats` | `session.ts` |
+| `GET` | `/api/experimental/skill/:skillID/file/*` | `skill.file` | `skill.ts` |
+| `POST` | `/api/experimental/space/reset` | `space.reset` | `space.ts` |
+| `POST` | `/api/experimental/space/subscribe` | `space.subscribe` | `space.ts` |
+| `POST` | `/api/experimental/space/sync` | `space.sync` | `space.ts` |
+| `POST` | `/api/experimental/space/unsubscribe` | `space.unsubscribe` | `space.ts` |
+| `POST` | `/api/experimental/space/write` | `space.write` | `space.ts` |
+| `GET` | `/api/experimental/usage/limits` | `usage.limits` | `usage.ts` |
+| `GET` | `/api/experimental/voice/models` | `voice.models` | `voice.ts` |
+| `POST` | `/api/experimental/voice/session` | `voice.session` | `voice.ts` |
+| `GET` | `/api/form` | `form.list` | `form.ts` |
+| `GET` | `/api/fs/find` | `fs.find` | `fs.ts` |
+| `GET` | `/api/fs/list` | `fs.list` | `fs.ts` |
+| `GET` | `/api/fs/read/*` | `fs.read` | `fs.ts` |
+| `GET` | `/api/info` | `server.info` | `server.ts` |
+| `GET` | `/api/integration` | `integration.list` | `integration.ts` |
+| `GET` | `/api/integration/:integrationID` | `integration.get` | `integration.ts` |
+| `POST` | `/api/integration/:integrationID/connect/command` | `integration.command.connect` | `integration.ts` |
+| `GET` | `/api/integration/:integrationID/connect/command/:attemptID` | `integration.command.status` | `integration.ts` |
+| `DELETE` | `/api/integration/:integrationID/connect/command/:attemptID` | `integration.command.cancel` | `integration.ts` |
+| `POST` | `/api/integration/:integrationID/connect/external` | `integration.connect.external` | `integration.ts` |
+| `POST` | `/api/integration/:integrationID/connect/key` | `integration.connect.key` | `integration.ts` |
+| `POST` | `/api/integration/:integrationID/connect/oauth` | `integration.oauth.connect` | `integration.ts` |
+| `GET` | `/api/integration/:integrationID/connect/oauth/:attemptID` | `integration.oauth.status` | `integration.ts` |
+| `DELETE` | `/api/integration/:integrationID/connect/oauth/:attemptID` | `integration.oauth.cancel` | `integration.ts` |
+| `POST` | `/api/integration/:integrationID/connect/oauth/:attemptID/complete` | `integration.oauth.complete` | `integration.ts` |
+| `GET` | `/api/location` | `location.get` | `location.ts` |
+| `POST` | `/api/location/reload` | `location.reload` | `location.ts` |
+| `GET` | `/api/mcp` | `mcp.list` | `mcp.ts` |
+| `GET` | `/api/mcp/resource` | `mcp.resource.catalog` | `mcp.ts` |
+| `GET` | `/api/model` | `model.list` | `model.ts` |
+| `GET` | `/api/model/default` | `model.default` | `model.ts` |
+| `POST` | `/api/pair` | `server.pair` | `server.ts` |
+| `GET` | `/api/permission/request` | `permission.request.list` | `permission.ts` |
+| `GET` | `/api/permission/saved` | `permission.saved.list` | `permission.ts` |
+| `PATCH` | `/api/permission/saved/:id` | `permission.saved.update` | `permission.ts` |
+| `DELETE` | `/api/permission/saved/:id` | `permission.saved.remove` | `permission.ts` |
+| `GET` | `/api/plugin` | `plugin.list` | `plugin.ts` |
+| `POST` | `/api/plugin/check` | `plugin.check` | `plugin.ts` |
+| `GET` | `/api/plugin/gui` | `plugin.gui` | `plugin.ts` |
+| `POST` | `/api/plugin/update` | `plugin.update` | `plugin.ts` |
+| `GET` | `/api/provider` | `provider.list` | `provider.ts` |
+| `GET` | `/api/provider/:providerID` | `provider.get` | `provider.ts` |
+| `GET` | `/api/pty` | `pty.list` | `pty.ts` |
+| `POST` | `/api/pty` | `pty.create` | `pty.ts` |
+| `GET` | `/api/pty/:ptyID` | `pty.get` | `pty.ts` |
+| `PUT` | `/api/pty/:ptyID` | `pty.update` | `pty.ts` |
+| `DELETE` | `/api/pty/:ptyID` | `pty.remove` | `pty.ts` |
+| `POST` | `/api/pty/:ptyID/connect-token` | `pty.connectToken` | `pty.ts` |
+| `GET` | `/api/reference` | `reference.list` | `reference.ts` |
+| `POST` | `/api/rpc/:rpcID/:method` | `rpc.call` | `rpc.ts` |
+| `GET` | `/api/session` | `session.list` | `session.ts` |
+| `POST` | `/api/session` | `session.create` | `session.ts` |
+| `GET` | `/api/session/:sessionID` | `session.get` | `session.ts` |
+| `DELETE` | `/api/session/:sessionID` | `session.remove` | `session.ts` |
+| `PATCH` | `/api/session/:sessionID` | `session.update` | `session.ts` |
+| `POST` | `/api/session/:sessionID/agent` | `session.switchAgent` | `session.ts` |
+| `POST` | `/api/session/:sessionID/background` | `session.background` | `session.ts` |
+| `POST` | `/api/session/:sessionID/command` | `session.command` | `session.ts` |
+| `POST` | `/api/session/:sessionID/compact` | `session.compact` | `session.ts` |
+| `GET` | `/api/session/:sessionID/context` | `session.context` | `session.ts` |
+| `GET` | `/api/session/:sessionID/diff` | `session.diff` | `session.ts` |
+| `PUT` | `/api/session/:sessionID/environment` | `session.environment` | `session.ts` |
+| `POST` | `/api/session/:sessionID/fork` | `session.fork` | `session.ts` |
+| `GET` | `/api/session/:sessionID/form` | `session.form.list` | `session.ts` |
+| `POST` | `/api/session/:sessionID/form` | `session.form.create` | `session.ts` |
+| `GET` | `/api/session/:sessionID/form/:formID` | `session.form.get` | `session.ts` |
+| `DELETE` | `/api/session/:sessionID/form/:formID` | `session.form.cancel` | `session.ts` |
+| `POST` | `/api/session/:sessionID/form/:formID/reply` | `session.form.reply` | `session.ts` |
+| `POST` | `/api/session/:sessionID/generate` | `session.generate` | `session.ts` |
+| `GET` | `/api/session/:sessionID/inbox` | `session.inbox.list` | `session.ts` |
+| `DELETE` | `/api/session/:sessionID/inbox/:inboxID` | `session.inbox.cancel` | `session.ts` |
+| `PATCH` | `/api/session/:sessionID/inbox/:inboxID` | `session.inbox.update` | `session.ts` |
+| `POST` | `/api/session/:sessionID/interrupt` | `session.interrupt` | `session.ts` |
+| `GET` | `/api/session/:sessionID/message` | `session.messages` | `message.ts` |
+| `GET` | `/api/session/:sessionID/message/:messageID` | `session.message` | `session.ts` |
+| `POST` | `/api/session/:sessionID/model` | `session.switchModel` | `session.ts` |
+| `POST` | `/api/session/:sessionID/move` | `session.move` | `session.ts` |
+| `POST` | `/api/session/:sessionID/permission` | `session.permission.create` | `permission.ts` |
+| `GET` | `/api/session/:sessionID/permission` | `session.permission.list` | `permission.ts` |
+| `GET` | `/api/session/:sessionID/permission/:requestID` | `session.permission.get` | `permission.ts` |
+| `POST` | `/api/session/:sessionID/permission/:requestID/reply` | `session.permission.reply` | `permission.ts` |
+| `POST` | `/api/session/:sessionID/prompt` | `session.prompt` | `session.ts` |
+| `DELETE` | `/api/session/:sessionID/revert` | `session.revert.clear` | `session.ts` |
+| `POST` | `/api/session/:sessionID/revert/commit` | `session.revert.commit` | `session.ts` |
+| `POST` | `/api/session/:sessionID/revert/stage` | `session.revert.stage` | `session.ts` |
+| `POST` | `/api/session/:sessionID/shell` | `session.shell` | `session.ts` |
+| `POST` | `/api/session/:sessionID/synthetic` | `session.synthetic` | `session.ts` |
+| `POST` | `/api/session/:sessionID/view` | `session.view` | `session.ts` |
+| `GET` | `/api/session/active` | `session.active` | `session.ts` |
+| `GET` | `/api/shell` | `shell.list` | `shell.ts` |
+| `POST` | `/api/shell` | `shell.create` | `shell.ts` |
+| `GET` | `/api/shell/:id` | `shell.get` | `shell.ts` |
+| `DELETE` | `/api/shell/:id` | `shell.remove` | `shell.ts` |
+| `GET` | `/api/shell/:id/output` | `shell.output` | `shell.ts` |
+| `GET` | `/api/skill` | `skill.list` | `skill.ts` |
+| `GET` | `/api/vcs` | `vcs.get` | `vcs.ts` |
+| `GET` | `/api/vcs/base` | `vcs.base` | `vcs.ts` |
+| `GET` | `/api/vcs/branch` | `vcs.branch.list` | `vcs.ts` |
+| `GET` | `/api/vcs/diff` | `vcs.diff` | `vcs.ts` |
+| `POST` | `/api/vcs/init` | `vcs.init` | `vcs.ts` |
+| `GET` | `/api/vcs/status` | `vcs.status` | `vcs.ts` |
+| `POST` | `/api/websearch` | `websearch.query` | `websearch.ts` |
+| `GET` | `/api/websearch/provider` | `websearch.providers` | `websearch.ts` |
+
+## WebSocket
+
+| Chemin | Usage |
+| --- | --- |
+| `/api/pty/:ptyID/connect` | PTY simple |
+| `/api/experimental/persistent-pty/:id/connect` | PTY persistant (ticket, curseur, takeover) |
+| `/api/experimental/mcp/client` | serveur MCP client |
+| `/api/experimental/machine/link` | lien machine |
+| `/api/experimental/browser/tunnel` | tunnel navigateur |
+
+## Notes
+
+- Les endpoints expérimentaux sont sous `/api/experimental/*` et peuvent changer sans alias.
+- `GET /openapi.json` sert la référence OpenAPI complète.
+- Les noms suivent `<groupe>.<action>` et servent aux clients générés.
+- Les réponses de suppression utilisent souvent `204 NoContent`.
+- Les erreurs sont des `Schema.TaggedError` avec un statut HTTP (400, 401, 403, 404, 409, 422, 500, 501, 502, 503).

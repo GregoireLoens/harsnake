@@ -34,6 +34,7 @@ export class CoreHost {
     private readonly instances: any,
     private readonly scope: Scope.Closeable,
     private readonly codemode: boolean,
+    private readonly profile: "lean" | "full",
     private readonly log: Logger,
   ) {}
 
@@ -53,8 +54,12 @@ export class CoreHost {
           claude: false,
         }),
       ),
-      Watcher.node.replace(Watcher.configured({ enabled: false })),
-      FileWatch.node.replace(FileWatch.configured({ enabled: false })),
+      ...(options.config.profile === "lean"
+        ? [
+            Watcher.node.replace(Watcher.configured({ enabled: false })),
+            FileWatch.node.replace(FileWatch.configured({ enabled: false })),
+          ]
+        : []),
     ])
 
     const runtime = ManagedRuntime.make(
@@ -71,8 +76,8 @@ export class CoreHost {
     const bus = await runtime.runPromise(Bus.Service)
     const instances = await runtime.runPromise(InstanceService)
     const scope = await Effect.runPromise(Scope.make())
-    options.log.info("core host ready", { database: options.config.databasePath })
-    return new CoreHost(runtime, session, bus, instances, scope, options.config.codemode, options.log)
+    options.log.info("core host ready", { database: options.config.databasePath, profile: options.config.profile })
+    return new CoreHost(runtime, session, bus, instances, scope, options.config.codemode, options.config.profile, options.log)
   }
 
   async createSession(input: CreateSessionInput): Promise<any> {
@@ -138,6 +143,7 @@ export class CoreHost {
   async installShell(session: any, client: any): Promise<void> {
     const log = this.log
     const codemode = this.codemode
+    const lean = this.profile === "lean"
     const effect = Effect.gen(function* () {
       const tools = yield* ToolService
       for (let attempt = 0; attempt < 40; attempt++) {
@@ -148,11 +154,11 @@ export class CoreHost {
       yield* tools.transform((editor: any) => {
         for (const tool of editor.list()) {
           const duplicate = tool.name === "read" && tool.id !== "read"
-          if (!keep.has(tool.name) || duplicate) {
+          if (lean && (!keep.has(tool.name) || duplicate)) {
             editor.remove(tool.id)
             continue
           }
-          if (!codemode && ["read", "write", "edit", "glob", "grep"].includes(tool.name)) {
+          if (lean && !codemode && ["read", "write", "edit", "glob", "grep"].includes(tool.name)) {
             const { id, ...info } = tool
             editor.remove(id)
             editor.add({ ...info, options: { ...(info.options ?? {}), codemode: false } })
@@ -162,6 +168,7 @@ export class CoreHost {
         if (existing) editor.remove(existing.id)
         editor.add(makeShellTool(client, { codemode }))
         log.debug("mvp tools installed", {
+          profile: lean ? "lean" : "full",
           codemode,
           tools: editor.list().map((tool: any) => tool.name),
         })

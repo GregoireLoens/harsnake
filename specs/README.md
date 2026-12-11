@@ -84,15 +84,16 @@ Implémenté et testé :
 - MCP stdio/HTTP via passerelle lazy `mcp.list` / `mcp.describe` / `mcp.call` ;
 - sous-agents via l’outil Core `subagent` (testé) ;
 - Code Mode opt-in via `codemode.enabled` et l’outil `execute` (catalogue filtré, testé) ;
+- profil `core.profile: "lean"` : watchers désactivés, tools élagués, dépendances directes réduites ;
 - usage tokens dans `_meta["harsnake/usage"]` et `token.ledger` ;
-- tests : `test/*.test.ts` (10 tests).
+- tests : `test/*.test.ts` (11 tests).
 
 Écarts connus du MVP :
 
 - `session/fork` n'existe pas dans ACP v1 stable ;
 - Code Mode basic seulement (pas de `path`/`Bun` globals, pas de REPL) ;
 - pas de web, images, skills UI ;
-- profil `core-full` : Core n'est pas encore élagué ;
+- `@opencode/core` reste un package npm monolithique : le profil lean retire les features runtime inutiles, pas les modules internes du bundle ;
 - pas de test Paseo automatisé (tests via SDK ACP).
 
 ## 5. Périmètre de la v1

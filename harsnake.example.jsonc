@@ -2,6 +2,9 @@
   // Harsnake example: a local OpenAI-compatible model and a cloud open-source model.
   "model": "local/qwen",
 
+  // "lean" disables watchers and prunes optional tools; "full" keeps Core defaults.
+  "core": { "profile": "lean" },
+
   // Opt-in Code Mode: execute scripts over a filtered tool catalog.
   "codemode": { "enabled": false },
 

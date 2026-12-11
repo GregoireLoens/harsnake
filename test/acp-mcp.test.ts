@@ -6,14 +6,29 @@ import { acpClient, acpStream, fakeProvider, providerConfig, spawnHarness, textS
 
 const mcpFixture = fileURLToPath(new URL("./fixtures/mcp-echo.mjs", import.meta.url))
 
-test("ACP session/new installs an MCP stdio server and exposes its tool", async () => {
-  let toolName = ""
+test("ACP exposes MCP lazily through mcp.list/describe/call", async () => {
+  const names: string[] = []
   const provider = await fakeProvider((body) => {
-    if (body.messages?.some((message: any) => message.role === "tool")) return { body: textStream("MCP done") }
-    const tool = (body.tools ?? []).find((entry: any) => String(entry.function?.name ?? "").includes("echo"))
-    if (!tool) return { body: textStream("No echo tool") }
-    toolName = tool.function.name
-    return { body: toolStream("call_mcp", toolName, { text: "hello mcp" }) }
+    const tools = (body.tools ?? []).map((entry: any) => entry.function?.name).filter(Boolean)
+    if (names.length === 0) names.push(...tools)
+    const toolResults = (body.messages ?? []).filter((message: any) => message.role === "tool").length
+    if (toolResults === 0) {
+      return { body: toolStream("mcp_list", "mcp", { action: "list" }) }
+    }
+    if (toolResults === 1) {
+      return { body: toolStream("mcp_describe", "mcp", { action: "describe", server: "fake", tool: "echo" }) }
+    }
+    if (toolResults === 2) {
+      return {
+        body: toolStream("mcp_call", "mcp", {
+          action: "call",
+          server: "fake",
+          tool: "echo",
+          input: { text: "hello mcp" },
+        }),
+      }
+    }
+    return { body: textStream("MCP done") }
   })
   const harness = spawnHarness(providerConfig(provider.url), { logLevel: "debug" })
   const { app, updates } = acpClient("mcp-test")
@@ -38,11 +53,12 @@ test("ACP session/new installs an MCP stdio server and exposes its tool", async 
       })
       const response = await ctx.request(methods.agent.session.prompt, {
         sessionId: created.sessionId,
-        prompt: [{ type: "text", text: "Call the echo MCP tool" }],
+        prompt: [{ type: "text", text: "Use the MCP gateway" }],
       })
       assert.equal(response.stopReason, "end_turn")
     })
-    assert.ok(toolName.includes("echo"), `expected an MCP echo tool, got ${toolName}`)
+    assert.ok(names.includes("mcp"), `expected mcp gateway, got ${names.join(",")}`)
+    assert.ok(!names.includes("echo"), `direct MCP tool should be hidden, got ${names.join(",")}`)
     const toolText = JSON.stringify(
       updates.filter((update) => update.sessionUpdate === "tool_call_update").map((update) => update.rawOutput),
     )

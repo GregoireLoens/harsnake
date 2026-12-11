@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect"
 import { spawn } from "node:child_process"
 import { Error as ToolError } from "@opencode/schema/tool"
+import { Permission } from "@opencode/core/permission"
 
 const MAX_OUTPUT = 8000
 
@@ -66,10 +67,25 @@ export function makeShellTool(client: any) {
       cwd: Schema.optional(Schema.String).annotate({ description: "Working directory (absolute)" }),
       timeoutMs: Schema.optional(Schema.Number).annotate({ description: "Timeout in milliseconds" }),
     }),
-    options: { permission: "shell" },
+    options: { permission: "shell", codemode: false },
     execute: (input: { command: string; cwd?: string; timeoutMs?: number }, context: any) =>
-      Effect.tryPromise({
-        try: async () => {
+      Effect.gen(function* () {
+        const permission = yield* Permission.Service
+        yield* permission
+          .assert({
+            action: "shell",
+            resources: [input.command],
+            save: ["*"],
+            metadata: { command: input.command },
+            ...Permission.invocation(context),
+          })
+          .pipe(
+            Effect.catch((error: any) =>
+              Effect.fail(new ToolError({ message: String(error?.message ?? error) })),
+            ),
+          )
+        return yield* Effect.tryPromise({
+          try: async () => {
           const cwd = input.cwd ?? process.cwd()
           const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 120_000, 1_000), 600_000)
           const terminalCapable = client && typeof client.createTerminal === "function"
@@ -119,7 +135,8 @@ export function makeShellTool(client: any) {
             metadata: { exitCode: result.exitCode, truncated: cut.truncated, shell: "local" },
           }
         },
-        catch: (error) => new ToolError({ message: String(error instanceof Error ? error.message : error) }),
+          catch: (error) => new ToolError({ message: String(error instanceof Error ? error.message : error) }),
+        })
       }),
   }
 }

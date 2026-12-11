@@ -81,15 +81,15 @@ Implémenté et testé :
 - provider OpenAI-compatible (faux provider dans les tests, vrai provider via config) ;
 - outils Core (read/write/edit/glob/grep…) + permissions ACP ;
 - `shell` via terminal ACP (fallback local) ;
-- MCP stdio (outils directs) ;
+- MCP stdio/HTTP via passerelle lazy `mcp.list` / `mcp.describe` / `mcp.call` ;
+- sous-agents via l’outil Core `subagent` (testé) ;
 - usage tokens dans `_meta["harsnake/usage"]` et `token.ledger` ;
-- tests : `test/*.test.ts` (8 tests).
+- tests : `test/*.test.ts` (9 tests).
 
 Écarts connus du MVP :
 
 - `session/fork` n'existe pas dans ACP v1 stable ;
-- MCP : outils directs, pas encore de passerelle `mcp.list/describe/call` ;
-- pas de Code Mode, sous-agents dédiés, web, images, skills UI ;
+- pas de Code Mode, web, images, skills UI ;
 - profil `core-full` : Core n'est pas encore élagué ;
 - pas de test Paseo automatisé (tests via SDK ACP).
 

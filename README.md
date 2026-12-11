@@ -9,9 +9,9 @@ ACP-first personal coding harness built on OpenCode Core. No HTTP server, no TUI
 - `harsnake acp` — ACP stdio server (`initialize`, `session/new`, `load`, `list`, `resume`, `prompt`, `cancel`, `close`, `delete`, `set_mode`, `set_config_option`).
 - Durable sessions on OpenCode Core/SQLite, including `session/load` replay and resume after a process restart.
 - OpenAI-compatible providers (vLLM, Ollama, llama.cpp, LM Studio, DeepSeek, Qwen, GLM, OpenRouter, Together, Fireworks, Groq…).
-- Core tools (`read`, `write`, `edit`, `glob`, `grep`, `shell`, …) with ACP permission requests.
+- Lean direct tools (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `subagent`, `skill`) with ACP permission requests.
 - `shell` via the client's ACP terminal (`terminal/create` → `wait_for_exit` → `output` → `kill/release`), with a local `Bun`/Node fallback.
-- MCP stdio/HTTP servers passed by ACP `session/new` or `session/load`.
+- MCP stdio/HTTP servers passed by ACP `session/new` or `session/load`, exposed lazily through `mcp.list` / `mcp.describe` / `mcp.call` (direct MCP tools are hidden).
 - Token usage exposed in the prompt response under `_meta["harsnake/usage"]` and logged as `token.ledger`.
 - Title heuristic on the first prompt: no title model call.
 
@@ -101,7 +101,7 @@ npm test
 npm run typecheck
 ```
 
-The suite (8 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP stdio tools, cancellation, restart/load replay, list/delete, token usage, and config merging.
+The suite (9 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP lazy gateway, subagents, cancellation, restart/load replay, list/delete, token usage, and config merging.
 
 ## Architecture
 
@@ -120,9 +120,9 @@ src/main.ts
 ## MVP limitations
 
 - Core is used as a dependency, not yet pruned (`core-full` profile).
-- No Code Mode / subagents / web / image generation / skills UI yet.
+- No Code Mode / web / image generation / skills UI yet; Core subagents work through the `subagent` tool.
 - No `session/fork` (not in ACP v1 stable).
-- MCP resources/prompts/OAuth are not exposed; tool discovery is direct.
+- MCP resources/prompts/OAuth are not exposed.
 - One process per agent; multi-session sharing the same `cwd` shares a Core instance.
 
 ## License

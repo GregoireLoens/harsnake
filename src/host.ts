@@ -1,4 +1,4 @@
-import { Effect, Fiber, Layer, Logger as EffectLogger, ManagedRuntime, References, Stream } from "effect"
+import { Effect, Exit, Fiber, Layer, Logger as EffectLogger, ManagedRuntime, References, Scope, Stream } from "effect"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Session } from "@opencode/core/session"
@@ -6,12 +6,15 @@ import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
 import { App } from "@opencode/core/app"
+import { Watcher } from "@opencode/core/filesystem/watcher"
+import { FileWatch } from "@opencode/core/filesystem/file-watch"
 import { Service as InstanceService } from "@opencode/core/instance"
 import { Instance as InstanceNode } from "@opencode/core/instance"
 import { Permission } from "@opencode/core/permission"
 import { Service as ToolService } from "@opencode/core/tool"
 import { Service as McpService } from "@opencode/core/mcp/index"
 import { makeShellTool } from "./tools/shell.js"
+import { makeMcpTool } from "./tools/mcp.js"
 import type { LoadedConfig } from "./config.js"
 import { ensureParent } from "./config.js"
 import type { Logger } from "./logger.js"
@@ -29,6 +32,7 @@ export class CoreHost {
     private readonly session: any,
     private readonly bus: any,
     private readonly instances: any,
+    private readonly scope: Scope.Closeable,
     private readonly log: Logger,
   ) {}
 
@@ -48,6 +52,8 @@ export class CoreHost {
           claude: false,
         }),
       ),
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
+      FileWatch.node.replace(FileWatch.configured({ enabled: false })),
     ])
 
     const runtime = ManagedRuntime.make(
@@ -63,8 +69,9 @@ export class CoreHost {
     const session = await runtime.runPromise(Session.Service)
     const bus = await runtime.runPromise(Bus.Service)
     const instances = await runtime.runPromise(InstanceService)
+    const scope = await Effect.runPromise(Scope.make())
     options.log.info("core host ready", { database: options.config.databasePath })
-    return new CoreHost(runtime, session, bus, instances, options.log)
+    return new CoreHost(runtime, session, bus, instances, scope, options.log)
   }
 
   async createSession(input: CreateSessionInput): Promise<any> {
@@ -127,15 +134,36 @@ export class CoreHost {
   }
 
   async installShell(session: any, client: any): Promise<void> {
+    const log = this.log
     const effect = Effect.gen(function* () {
       const tools = yield* ToolService
+      for (let attempt = 0; attempt < 40; attempt++) {
+        if ((yield* tools.list()).some((tool: any) => tool.name === "read")) break
+        yield* Effect.sleep("50 millis")
+      }
+      const keep = new Set(["read", "write", "edit", "glob", "grep", "shell", "mcp", "subagent", "skill"])
       yield* tools.transform((editor: any) => {
+        for (const tool of editor.list()) {
+          const duplicate = tool.name === "read" && tool.id !== "read"
+          if (!keep.has(tool.name) || duplicate) {
+            editor.remove(tool.id)
+            continue
+          }
+          if (["read", "write", "edit", "glob", "grep"].includes(tool.name)) {
+            const { id, ...info } = tool
+            editor.remove(id)
+            editor.add({ ...info, options: { ...(info.options ?? {}), codemode: false } })
+          }
+        }
         const existing = editor.list().find((tool: any) => tool.name === "shell")
         if (existing) editor.remove(existing.id)
         editor.add(makeShellTool(client))
+        log.debug("mvp tools installed", {
+          tools: editor.list().map((tool: any) => tool.name),
+        })
       })
     })
-    await this.runtime.runPromise(Effect.scoped(this.instances.provide(session)(effect)) as any)
+    await this.runtime.runPromise(Effect.provideService(Scope.Scope, this.scope)(this.instances.provide(session)(effect)) as any)
     this.log.info("shell tool installed", { sessionID: session.id })
   }
 
@@ -144,6 +172,7 @@ export class CoreHost {
     const log = this.log
     const effect = Effect.gen(function* () {
       const mcp = yield* McpService
+      const tools = yield* ToolService
       for (const server of servers) {
         if (!server?.name) continue
         const config =
@@ -152,21 +181,28 @@ export class CoreHost {
                 type: "local" as const,
                 command: [server.command, ...(server.args ?? [])],
                 environment: Object.fromEntries((server.env ?? []).map((entry: any) => [entry.name, entry.value])),
-                codemode: false,
               }
             : {
                 type: "remote" as const,
                 url: server.url,
                 headers: Object.fromEntries((server.headers ?? []).map((entry: any) => [entry.name, entry.value])),
-                codemode: false,
               }
         yield* mcp.add(server.name, config as any).pipe(Effect.catch(() => Effect.void))
         yield* mcp.connect(server.name).pipe(Effect.catch(() => Effect.void))
       }
       yield* mcp.awaitStartup().pipe(Effect.catch(() => Effect.void))
-      yield* Effect.sleep("200 millis")
+      yield* Effect.sleep("1000 millis")
+      const discovered = yield* mcp.tools()
+      const direct = new Set(discovered.flatMap((tool: any) => [tool.name, `${tool.server}_${tool.name}`]))
+      yield* tools.transform((editor: any) => {
+        for (const tool of editor.list()) {
+          if (tool.name === "mcp" || direct.has(tool.name)) editor.remove(tool.id)
+        }
+        editor.add(makeMcpTool(mcp))
+      })
+      log.debug("mcp gateway installed", { tools: discovered.length })
     })
-    await this.runtime.runPromise(Effect.scoped(this.instances.provide(session)(effect)) as any)
+    await this.runtime.runPromise(Effect.provideService(Scope.Scope, this.scope)(this.instances.provide(session)(effect)) as any)
     this.log.info("mcp servers installed", { sessionID: session.id, count: servers.length })
   }
 
@@ -180,7 +216,7 @@ export class CoreHost {
       const permission = yield* Permission.Service
       yield* permission.reply({ requestID, reply, message } as any)
     })
-    await this.runtime.runPromise(Effect.scoped(this.instances.provide(session)(effect)) as any)
+    await this.runtime.runPromise(Effect.provideService(Scope.Scope, this.scope)(this.instances.provide(session)(effect)) as any)
   }
 
   subscribe(listener: (event: any) => Effect.Effect<void, never, never>): () => Promise<void> {
@@ -191,6 +227,7 @@ export class CoreHost {
   }
 
   async close(): Promise<void> {
+    await this.runtime.runPromise(Scope.close(this.scope, Exit.void))
     await this.runtime.dispose()
   }
 }

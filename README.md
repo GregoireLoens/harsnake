@@ -1,0 +1,130 @@
+# Harsnake
+
+ACP-first personal coding harness built on OpenCode Core. No HTTP server, no TUI, no desktop: one process, ACP over stdio, SQLite sessions, OpenAI-compatible providers, and the client's terminal for shell commands.
+
+> Status: MVP implemented. The design lives in [`specs/`](specs/). The OpenCode source analysis lives in [`docs/`](docs/).
+
+## What works
+
+- `harsnake acp` — ACP stdio server (`initialize`, `session/new`, `load`, `list`, `resume`, `prompt`, `cancel`, `close`, `delete`, `set_mode`, `set_config_option`).
+- Durable sessions on OpenCode Core/SQLite, including `session/load` replay and resume after a process restart.
+- OpenAI-compatible providers (vLLM, Ollama, llama.cpp, LM Studio, DeepSeek, Qwen, GLM, OpenRouter, Together, Fireworks, Groq…).
+- Core tools (`read`, `write`, `edit`, `glob`, `grep`, `shell`, …) with ACP permission requests.
+- `shell` via the client's ACP terminal (`terminal/create` → `wait_for_exit` → `output` → `kill/release`), with a local `Bun`/Node fallback.
+- MCP stdio/HTTP servers passed by ACP `session/new` or `session/load`.
+- Token usage exposed in the prompt response under `_meta["harsnake/usage"]` and logged as `token.ledger`.
+- Title heuristic on the first prompt: no title model call.
+
+## Install
+
+```bash
+npm install
+```
+
+Run from source:
+
+```bash
+npm run acp
+# or
+node bin/harsnake.mjs acp
+```
+
+Build/bundle later:
+
+```bash
+npm run build
+```
+
+## Configure
+
+Harsnake reads, in order:
+
+1. `HARSNAKE_CONFIG_CONTENT`
+2. `HARSNAKE_CONFIG`
+3. `<cwd>/.harsnake/config.jsonc`
+4. `~/.config/harsnake/config.jsonc`
+
+Minimal local provider:
+
+```jsonc
+{
+  "model": "local/qwen",
+  "providers": {
+    "local": {
+      "name": "Local",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8000/v1",
+        "provider": "local",
+        "apiKey": "none"
+      },
+      "models": {
+        "qwen": {
+          "modelID": "Qwen/Qwen2.5-Coder-32B-Instruct",
+          "name": "Qwen Coder",
+          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
+          "limit": { "context": 32768, "output": 8192 },
+          "cost": { "input": 0, "output": 0 }
+        }
+      }
+    }
+  }
+}
+```
+
+See [`harsnake.example.jsonc`](harsnake.example.jsonc) for a cloud example.
+
+Environment:
+
+| Variable | Effect |
+| --- | --- |
+| `HARSNAKE_CONFIG` | config file |
+| `HARSNAKE_CONFIG_CONTENT` | inline JSON/JSONC config |
+| `HARSNAKE_DB` | SQLite path (default `$XDG_DATA_HOME/harsnake/harsnake.db`) |
+| `HARSNAKE_LOG_LEVEL` | `error`, `warn`, `info`, `debug`, `trace` |
+| `HARSNAKE_LOG_FORMAT` | `text` or `json` |
+
+## Paseo
+
+Declare an ACP agent whose command is:
+
+```bash
+harsnake acp
+```
+
+Paseo 0.18.2 advertises `terminal: true` and `fs.*: false`; Harsnake therefore delegates shell commands to Paseo's terminal and keeps filesystem tools local. See [`specs/23-adr-001-paseo-capabilities.md`](specs/23-adr-001-paseo-capabilities.md).
+
+## Test
+
+```bash
+npm test
+npm run typecheck
+```
+
+The suite spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP stdio tools, cancellation, restart/load replay, list/delete, and token usage.
+
+## Architecture
+
+```text
+Paseo / ACP client
+  │ ACP stdio (NDJSON)
+  ▼
+src/main.ts
+  ├─ src/acp/server.ts      ACP handlers, updates, permissions
+  ├─ src/host.ts            CoreHost: ManagedRuntime over Core
+  ├─ src/tools/shell.ts     ACP terminal shell (+ local fallback)
+  ├─ src/config.ts          config + database path
+  └─ OpenCode Core          Session, Bus, Tool, Permission, MCP, SQLite
+```
+
+## MVP limitations
+
+- Core is used as a dependency, not yet pruned (`core-full` profile).
+- No Code Mode / subagents / web / image generation / skills UI yet.
+- No `session/fork` (not in ACP v1 stable).
+- MCP resources/prompts/OAuth are not exposed; tool discovery is direct.
+- One process per agent; multi-session sharing the same `cwd` shares a Core instance.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).

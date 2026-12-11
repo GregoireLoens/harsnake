@@ -2,7 +2,7 @@
 
 > Harnais de codage personnel, **ACP-first**, construit sur le runtime Core d'OpenCode, sans serveur HTTP, sans TUI, sans desktop.
 > Nom de travail : **Harsnake** (renommable sans impact sur les specs).
-> Statut : spécifications de conception, à implémenter. Aucun code n'est encore écrit.
+> Statut : **MVP implémenté** dans `src/` (voir [`../README.md`](../README.md)). Les specs restent la cible de référence ; les écarts connus sont listés ci-dessous.
 
 ## 1. Objet
 
@@ -71,6 +71,27 @@ Harsnake est un agent de codage lancé par un client ACP (Paseo en priorité). I
 - Les schémas sont donnés en TypeScript/Effect Schema ou en SQL.
 - Les tailles sont en tokens **estimés** ; le tokenizer réel est spécifié en `09`.
 - Un « step » est un appel modèle ; un « turn » va du prompt à l'inactivité.
+
+## 4.1 État d'implémentation (MVP)
+
+Implémenté et testé :
+
+- ACP stdio (`initialize`, `session/new`, `load`, `list`, `resume`, `prompt`, `cancel`, `close`, `delete`, `set_mode`, `set_config_option`) ;
+- sessions Core/SQLite, reprise après redémarrage, replay `session/load` ;
+- provider OpenAI-compatible (faux provider dans les tests, vrai provider via config) ;
+- outils Core (read/write/edit/glob/grep…) + permissions ACP ;
+- `shell` via terminal ACP (fallback local) ;
+- MCP stdio (outils directs) ;
+- usage tokens dans `_meta["harsnake/usage"]` et `token.ledger` ;
+- tests : `test/*.test.ts` (7 tests).
+
+Écarts connus du MVP :
+
+- `session/fork` n'existe pas dans ACP v1 stable ;
+- MCP : outils directs, pas encore de passerelle `mcp.list/describe/call` ;
+- pas de Code Mode, sous-agents dédiés, web, images, skills UI ;
+- profil `core-full` : Core n'est pas encore élagué ;
+- pas de test Paseo automatisé (tests via SDK ACP).
 
 ## 5. Périmètre de la v1
 

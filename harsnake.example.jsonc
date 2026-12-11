@@ -2,6 +2,9 @@
   // Harsnake example: a local OpenAI-compatible model and a cloud open-source model.
   "model": "local/qwen",
 
+  // Opt-in Code Mode: execute scripts over a filtered tool catalog.
+  "codemode": { "enabled": false },
+
   "providers": {
     "local": {
       "name": "Local vLLM",

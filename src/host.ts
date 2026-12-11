@@ -33,6 +33,7 @@ export class CoreHost {
     private readonly bus: any,
     private readonly instances: any,
     private readonly scope: Scope.Closeable,
+    private readonly codemode: boolean,
     private readonly log: Logger,
   ) {}
 
@@ -71,7 +72,7 @@ export class CoreHost {
     const instances = await runtime.runPromise(InstanceService)
     const scope = await Effect.runPromise(Scope.make())
     options.log.info("core host ready", { database: options.config.databasePath })
-    return new CoreHost(runtime, session, bus, instances, scope, options.log)
+    return new CoreHost(runtime, session, bus, instances, scope, options.config.codemode, options.log)
   }
 
   async createSession(input: CreateSessionInput): Promise<any> {
@@ -81,6 +82,7 @@ export class CoreHost {
         title: input.title,
         model: input.model,
         agent: input.agent,
+        permissions: this.codemode ? undefined : [{ action: "execute", resource: "*", effect: "deny" }],
       }),
     )
     this.log.info("session created", { sessionID: info.id, cwd: input.cwd })
@@ -135,6 +137,7 @@ export class CoreHost {
 
   async installShell(session: any, client: any): Promise<void> {
     const log = this.log
+    const codemode = this.codemode
     const effect = Effect.gen(function* () {
       const tools = yield* ToolService
       for (let attempt = 0; attempt < 40; attempt++) {
@@ -149,7 +152,7 @@ export class CoreHost {
             editor.remove(tool.id)
             continue
           }
-          if (["read", "write", "edit", "glob", "grep"].includes(tool.name)) {
+          if (!codemode && ["read", "write", "edit", "glob", "grep"].includes(tool.name)) {
             const { id, ...info } = tool
             editor.remove(id)
             editor.add({ ...info, options: { ...(info.options ?? {}), codemode: false } })
@@ -157,8 +160,9 @@ export class CoreHost {
         }
         const existing = editor.list().find((tool: any) => tool.name === "shell")
         if (existing) editor.remove(existing.id)
-        editor.add(makeShellTool(client))
+        editor.add(makeShellTool(client, { codemode }))
         log.debug("mvp tools installed", {
+          codemode,
           tools: editor.list().map((tool: any) => tool.name),
         })
       })
@@ -170,6 +174,7 @@ export class CoreHost {
   async installMcp(session: any, servers: any[]): Promise<void> {
     if (!Array.isArray(servers) || servers.length === 0) return
     const log = this.log
+    const codemode = this.codemode
     const effect = Effect.gen(function* () {
       const mcp = yield* McpService
       const tools = yield* ToolService
@@ -198,7 +203,7 @@ export class CoreHost {
         for (const tool of editor.list()) {
           if (tool.name === "mcp" || direct.has(tool.name)) editor.remove(tool.id)
         }
-        editor.add(makeMcpTool(mcp))
+        editor.add(makeMcpTool(mcp, { codemode }))
       })
       log.debug("mcp gateway installed", { tools: discovered.length })
     })

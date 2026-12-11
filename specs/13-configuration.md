@@ -35,6 +35,7 @@ Les permissions et les providers sont **fusionnés** ; les scalaires sont rempla
   "$schema": "https://harsnake.dev/config.schema.json",
 
   "model": "local/qwen-coder",
+  "codemode": { "enabled": false },
   "agent": "build",
 
   "providers": {
@@ -59,11 +60,13 @@ Les permissions et les providers sont **fusionnés** ; les scalaires sont rempla
   "agents": {
     "build": {
       "model": "local/qwen-coder",
+  "codemode": { "enabled": false },
       "tools": ["read", "glob", "grep", "edit", "write", "shell"],
       "maxSteps": 50
     },
     "explore": {
       "model": "local/qwen-coder",
+  "codemode": { "enabled": false },
       "tools": ["read", "glob", "grep"],
       "maxSteps": 20
     }

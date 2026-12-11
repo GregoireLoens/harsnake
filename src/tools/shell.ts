@@ -57,7 +57,7 @@ async function runLocal(command: string, cwd: string, timeoutMs: number): Promis
   })
 }
 
-export function makeShellTool(client: any) {
+export function makeShellTool(client: any, options: { codemode?: boolean } = {}) {
   return {
     name: "shell",
     description:
@@ -67,7 +67,7 @@ export function makeShellTool(client: any) {
       cwd: Schema.optional(Schema.String).annotate({ description: "Working directory (absolute)" }),
       timeoutMs: Schema.optional(Schema.Number).annotate({ description: "Timeout in milliseconds" }),
     }),
-    options: { permission: "shell", codemode: false },
+    options: { permission: "shell", codemode: options.codemode === true },
     execute: (input: { command: string; cwd?: string; timeoutMs?: number }, context: any) =>
       Effect.gen(function* () {
         const permission = yield* Permission.Service

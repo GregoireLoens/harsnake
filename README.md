@@ -12,6 +12,7 @@ ACP-first personal coding harness built on OpenCode Core. No HTTP server, no TUI
 - Lean direct tools (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `subagent`, `skill`) with ACP permission requests.
 - `shell` via the client's ACP terminal (`terminal/create` → `wait_for_exit` → `output` → `kill/release`), with a local `Bun`/Node fallback.
 - MCP stdio/HTTP servers passed by ACP `session/new` or `session/load`, exposed lazily through `mcp.list` / `mcp.describe` / `mcp.call` (direct MCP tools are hidden).
+- Opt-in Code Mode (`execute`) with a filtered tool catalog (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `mcp`); disabled by default.
 - Token usage exposed in the prompt response under `_meta["harsnake/usage"]` and logged as `token.ledger`.
 - Title heuristic on the first prompt: no title model call.
 
@@ -101,7 +102,7 @@ npm test
 npm run typecheck
 ```
 
-The suite (9 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP lazy gateway, subagents, cancellation, restart/load replay, list/delete, token usage, and config merging.
+The suite (10 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP lazy gateway, subagents, Code Mode, cancellation, restart/load replay, list/delete, token usage, and config merging.
 
 ## Architecture
 
@@ -120,7 +121,8 @@ src/main.ts
 ## MVP limitations
 
 - Core is used as a dependency, not yet pruned (`core-full` profile).
-- No Code Mode / web / image generation / skills UI yet; Core subagents work through the `subagent` tool.
+- Code Mode is opt-in and uses Core basic mode; full Code Mode (`path`/`Bun` globals) is not enabled.
+- No web / image generation / skills UI yet; Core subagents work through the `subagent` tool.
 - No `session/fork` (not in ACP v1 stable).
 - MCP resources/prompts/OAuth are not exposed.
 - One process per agent; multi-session sharing the same `cwd` shares a Core instance.

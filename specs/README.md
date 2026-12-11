@@ -83,13 +83,15 @@ Implémenté et testé :
 - `shell` via terminal ACP (fallback local) ;
 - MCP stdio/HTTP via passerelle lazy `mcp.list` / `mcp.describe` / `mcp.call` ;
 - sous-agents via l’outil Core `subagent` (testé) ;
+- Code Mode opt-in via `codemode.enabled` et l’outil `execute` (catalogue filtré, testé) ;
 - usage tokens dans `_meta["harsnake/usage"]` et `token.ledger` ;
-- tests : `test/*.test.ts` (9 tests).
+- tests : `test/*.test.ts` (10 tests).
 
 Écarts connus du MVP :
 
 - `session/fork` n'existe pas dans ACP v1 stable ;
-- pas de Code Mode, web, images, skills UI ;
+- Code Mode basic seulement (pas de `path`/`Bun` globals, pas de REPL) ;
+- pas de web, images, skills UI ;
 - profil `core-full` : Core n'est pas encore élagué ;
 - pas de test Paseo automatisé (tests via SDK ACP).
 

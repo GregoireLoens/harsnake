@@ -4,7 +4,11 @@ import { methods } from "@agentclientprotocol/sdk"
 import { acpClient, acpStream, fakeProvider, providerConfig, spawnHarness, textStream } from "./helpers"
 
 test("ACP text prompt streams agent_message_chunk and ends the turn", async () => {
-  const provider = await fakeProvider(() => ({ body: textStream("Hello from ACP") }))
+  const names: string[] = []
+  const provider = await fakeProvider((body) => {
+    if (names.length === 0) names.push(...(body.tools ?? []).map((entry: any) => entry.function?.name).filter(Boolean))
+    return { body: textStream("Hello from ACP") }
+  })
   const harness = spawnHarness(providerConfig(provider.url))
   const { app, updates } = acpClient("text-test")
   try {
@@ -37,6 +41,8 @@ test("ACP text prompt streams agent_message_chunk and ends the turn", async () =
       .join("")
     assert.equal(text, "Hello from ACP")
     assert.equal(provider.calls, 1)
+    assert.ok(!names.includes("execute"), `Code Mode must be opt-in, got ${names.join(",")}`)
+    assert.ok(names.includes("read") && names.includes("shell"), `direct tools missing: ${names.join(",")}`)
   } finally {
     await harness.stop()
     await provider.close()

@@ -176,7 +176,7 @@ Un outil `execute` permet au modèle d'écrire un programme qui appelle les outi
 
 ### 4.4 Activation
 
-- config `codemode.enabled` ;
+- config `codemode.enabled` (implémenté) ;
 - agent `build` seulement ;
 - flag par session.
 

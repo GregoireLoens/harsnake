@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect"
 import { Error as ToolError } from "@opencode/schema/tool"
+import { Permission } from "@opencode/core/permission"
 
 const Input = Schema.Struct({
   action: Schema.Literals(["list", "describe", "call"]).annotate({
@@ -17,15 +18,31 @@ function text(value: unknown): string {
   return JSON.stringify(value, null, 2)
 }
 
-export function makeMcpTool(mcp: any) {
+export function makeMcpTool(mcp: any, options: { codemode?: boolean } = {}) {
   return {
     name: "mcp",
     description:
       "Access MCP servers lazily. Use action=list to see servers and tool names, action=describe to load a tool schema, and action=call to run it. Never guess tool names or schemas.",
     input: Input,
-    options: { permission: "mcp", codemode: false },
+    options: { permission: "mcp", codemode: options.codemode === true },
     execute: (input: any, context: any) =>
       Effect.gen(function* () {
+        const permission = yield* Permission.Service
+        const resource = input.server ? (input.tool ? `${input.server}/${input.tool}` : input.server) : "*"
+        yield* permission
+          .assert({
+            action: "mcp",
+            resources: [resource],
+            save: ["*"],
+            metadata: { action: input.action },
+            ...Permission.invocation(context),
+          })
+          .pipe(
+            Effect.catch((error: any) =>
+              Effect.fail(new ToolError({ message: String(error?.message ?? error) })),
+            ),
+          )
+
         if (input.action === "list") {
           const [servers, tools]: any = yield* Effect.all([mcp.servers(), mcp.tools()], { concurrency: "unbounded" })
           return {

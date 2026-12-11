@@ -41,39 +41,57 @@ function substituteEnv(content: string): string {
   })
 }
 
+function readConfigFile(path: string): any | undefined {
+  if (!existsSync(path)) return undefined
+  const content = substituteEnv(readFileSync(path, "utf8"))
+  const errors: ParseError[] = []
+  const parsed = parseJsonc(content, errors, { allowTrailingComma: true, disallowComments: false })
+  if (errors.length > 0) throw new Error(`Invalid Harsnake config at ${path}`)
+  return parsed
+}
+
+function mergeDeep(base: any, override: any): any {
+  if (override === undefined) return base
+  if (base === undefined) return override
+  if (Array.isArray(base) || Array.isArray(override)) return override
+  if (typeof base !== "object" || base === null || typeof override !== "object" || override === null) return override
+  const result: Record<string, any> = { ...base }
+  for (const [key, value] of Object.entries(override)) result[key] = mergeDeep(base[key], value)
+  return result
+}
+
 export function loadConfig(): LoadedConfig {
   const explicit = env("HARSNAKE_CONFIG")
   const project = resolve(process.cwd(), ".harsnake", "config.jsonc")
   const global = join(configHome(), "harsnake", "config.jsonc")
-  const file = explicit
-    ? resolve(expandHome(explicit))
-    : existsSync(project)
-      ? project
-      : existsSync(global)
-        ? global
-        : undefined
+  const explicitPath = explicit ? resolve(expandHome(explicit)) : undefined
 
+  const globalConfig = readConfigFile(global)
+  const projectConfig = readConfigFile(project)
+  const explicitConfig = explicitPath ? readConfigFile(explicitPath) : undefined
   const inline = env("HARSNAKE_CONFIG_CONTENT")
-  let content = inline ? substituteEnv(inline) : file ? substituteEnv(readFileSync(file, "utf8")) : undefined
 
-  let parsed: any = undefined
-  if (content) {
+  let inlineConfig: any | undefined
+  if (inline) {
     const errors: ParseError[] = []
-    parsed = parseJsonc(content, errors, { allowTrailingComma: true, disallowComments: false })
-    if (errors.length > 0) {
-      throw new Error(`Invalid Harsnake config${file ? ` at ${file}` : ""}`)
-    }
+    inlineConfig = parseJsonc(substituteEnv(inline), errors, { allowTrailingComma: true, disallowComments: false })
+    if (errors.length > 0) throw new Error("Invalid HARSNAKE_CONFIG_CONTENT")
   }
 
-  const configuredDatabase = parsed?.storage?.path ? expandHome(parsed.storage.path) : undefined
+  let merged = mergeDeep(mergeDeep(globalConfig, projectConfig), explicitConfig)
+  merged = mergeDeep(merged, inlineConfig)
+  const content = merged === undefined ? undefined : JSON.stringify(merged)
+  const file = explicitPath ?? (existsSync(project) ? project : existsSync(global) ? global : undefined)
+
+  const configuredDatabase = merged?.storage?.path ? expandHome(merged.storage.path) : undefined
   const databasePath = env("HARSNAKE_DB")
     ? resolve(expandHome(env("HARSNAKE_DB")!))
     : configuredDatabase
       ? resolve(isAbsolute(configuredDatabase) ? configuredDatabase : join(process.cwd(), configuredDatabase))
       : join(dataHome(), "harsnake", "harsnake.db")
 
-  const logLevel = (env("HARSNAKE_LOG_LEVEL") ?? parsed?.logging?.level ?? "info") as LoadedConfig["logLevel"]
-  const logFormat = (env("HARSNAKE_LOG_FORMAT") ?? parsed?.logging?.format ?? "text") as LoadedConfig["logFormat"]
+  const logLevel = (env("HARSNAKE_LOG_LEVEL") ?? merged?.logging?.level ?? "info") as LoadedConfig["logLevel"]
+  const logFormat = (env("HARSNAKE_LOG_FORMAT") ?? merged?.logging?.format ?? "text") as LoadedConfig["logFormat"]
 
   return { content, file, databasePath, logLevel, logFormat }
 }

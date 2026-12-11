@@ -101,7 +101,7 @@ npm test
 npm run typecheck
 ```
 
-The suite spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP stdio tools, cancellation, restart/load replay, list/delete, and token usage.
+The suite (8 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP stdio tools, cancellation, restart/load replay, list/delete, token usage, and config merging.
 
 ## Architecture
 

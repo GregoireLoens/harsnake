@@ -83,7 +83,7 @@ Implémenté et testé :
 - `shell` via terminal ACP (fallback local) ;
 - MCP stdio (outils directs) ;
 - usage tokens dans `_meta["harsnake/usage"]` et `token.ledger` ;
-- tests : `test/*.test.ts` (7 tests).
+- tests : `test/*.test.ts` (8 tests).
 
 Écarts connus du MVP :
 

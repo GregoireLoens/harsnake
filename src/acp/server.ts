@@ -1,6 +1,8 @@
 import { agent, methods, ndJsonStream, RequestError } from "@agentclientprotocol/sdk"
 import { Effect } from "effect"
 import { Readable, Writable } from "node:stream"
+import { existsSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import type { CoreHost } from "../host.js"
 import type { Logger } from "../logger.js"
 
@@ -46,17 +48,38 @@ function textContent(text: string): any {
 function promptText(params: any): { text: string; files: any[] } {
   const parts: string[] = []
   const files: any[] = []
-  for (const block of params.prompt ?? []) {
-    if (block.type === "text") parts.push(block.text)
-    else if (block.type === "resource_link") parts.push(`[file: ${block.uri}]`)
-    else if (block.type === "resource" && block.resource?.text) parts.push(block.resource.text)
-    else if (block.type === "image" && block.data) {
+  const attach = (uri: string, mime: string | undefined, name: string | undefined) => {
+    if (!uri.startsWith("file://")) return false
+    try {
+      const path = fileURLToPath(uri)
+      if (!existsSync(path)) return false
       files.push({
-        data: block.data,
-        mime: block.mimeType ?? "image/png",
-        name: "image",
+        data: readFileSync(path).toString("base64"),
+        mime: mime ?? "application/octet-stream",
+        name: name ?? path.split("/").pop() ?? "file",
         source: { type: "inline" },
       })
+      return true
+    } catch {
+      return false
+    }
+  }
+  for (const block of params.prompt ?? []) {
+    if (block.type === "text") parts.push(block.text)
+    else if (block.type === "resource_link") {
+      if (!attach(block.uri, block.mimeType, block.name)) parts.push(`[file: ${block.uri}]`)
+    } else if (block.type === "resource" && block.resource?.text) parts.push(block.resource.text)
+    else if (block.type === "image") {
+      if (block.data) {
+        files.push({
+          data: block.data,
+          mime: block.mimeType ?? "image/png",
+          name: "image",
+          source: { type: "inline" },
+        })
+      } else if (block.uri) {
+        attach(block.uri, block.mimeType, "image")
+      }
     }
   }
   return { text: parts.join("\n"), files }

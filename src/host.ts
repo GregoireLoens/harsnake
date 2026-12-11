@@ -15,6 +15,7 @@ import { Service as ToolService } from "@opencode/core/tool"
 import { Service as McpService } from "@opencode/core/mcp/index"
 import { makeShellTool } from "./tools/shell.js"
 import { makeMcpTool } from "./tools/mcp.js"
+import { leanReplacements } from "./core/lean.js"
 import type { LoadedConfig } from "./config.js"
 import { ensureParent } from "./config.js"
 import type { Logger } from "./logger.js"
@@ -42,25 +43,29 @@ export class CoreHost {
     ensureParent(options.config.databasePath)
 
     const graph = LayerNode.group([Session.node, Bus.node, InstanceNode.node])
-    const layer = AppNodeBuilder.build(graph, [
-      Database.node.replace(Database.configured({ path: options.config.databasePath })),
-      Bus.node.replace(Bus.configured({ persist: true })),
-      App.node.replace(App.configured({ version: "0.1.0", channel: "local" })),
-      Config.node.replace(
-        Config.configured({
-          content: options.config.content,
-          global: false,
-          project: false,
-          claude: false,
-        }),
-      ),
-      ...(options.config.profile === "lean"
-        ? [
-            Watcher.node.replace(Watcher.configured({ enabled: false })),
-            FileWatch.node.replace(FileWatch.configured({ enabled: false })),
-          ]
-        : []),
-    ])
+    const layer = AppNodeBuilder.build(
+      graph,
+      [
+        Database.node.replace(Database.configured({ path: options.config.databasePath })),
+        Bus.node.replace(Bus.configured({ persist: true })),
+        App.node.replace(App.configured({ version: "0.1.0", channel: "local" })),
+        Config.node.replace(
+          Config.configured({
+            content: options.config.content,
+            global: false,
+            project: false,
+            claude: false,
+          }),
+        ),
+        ...(options.config.profile === "lean"
+          ? [
+              Watcher.node.replace(Watcher.configured({ enabled: false })),
+              FileWatch.node.replace(FileWatch.configured({ enabled: false })),
+            ]
+          : []),
+      ],
+      options.config.profile === "lean" ? leanReplacements : [],
+    )
 
     const runtime = ManagedRuntime.make(
       (layer as Layer.Layer<any, any, never>).pipe(

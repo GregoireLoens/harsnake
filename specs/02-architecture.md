@@ -374,6 +374,13 @@ Un turn interrompu par shutdown conserve son claim et sera repris.
 - Nœuds du graphe retirés ou remplacés.
 - But : réduire la surface, les dépendances et le temps de boot.
 
+État implémenté : les nœuds `Artifact`, `Generate`, `Voice`, `UsageLimits`, `WebSearch`,
+`Reference`, `Form`, `Rpc`, `WorktreeStrategies` et `McpTool` sont remplacés par des
+layers sans dépendance dans chaque Location. Le patch `vendor/core-patch` ajoute
+`childReplacements` à `buildLocationServiceMap`/`AppNodeBuilder` sans modifier le reste
+de Core. Les modules npm correspondants restent présents dans `node_modules` ; leur
+suppression du bundle nécessiterait un build Core complet.
+
 ### Profil C — `core-min` (v2)
 
 - Seulement : session, runner, tool, permission, provider/model, config, mcp, snapshot.

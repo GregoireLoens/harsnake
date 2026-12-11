@@ -13,7 +13,10 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test test/*.test.ts",
-    "test:unit": "node --import tsx --test test/*.test.ts"
+    "test:unit": "node --import tsx --test test/*.test.ts",
+    "postinstall": "node scripts/patch-core.mjs",
+    "patch:core": "node scripts/patch-core.mjs",
+    "vendor:core": "node scripts/vendor-core.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.15.0",

@@ -84,16 +84,16 @@ Implémenté et testé :
 - MCP stdio/HTTP via passerelle lazy `mcp.list` / `mcp.describe` / `mcp.call` ;
 - sous-agents via l’outil Core `subagent` (testé) ;
 - Code Mode opt-in via `codemode.enabled` et l’outil `execute` (catalogue filtré, testé) ;
-- profil `core.profile: "lean"` : watchers désactivés, tools élagués, dépendances directes réduites ;
+- profil `core.profile: "lean"` : watchers désactivés, tools élagués, dépendances directes réduites, et remplacement réel des nœuds optionnels du graphe Location (`Artifact`, `Generate`, `Voice`, `UsageLimits`, `WebSearch`, `Reference`, `Form`, `Rpc`, `WorktreeStrategies`, `McpTool`) via un patch minimal de Core ;
 - usage tokens dans `_meta["harsnake/usage"]` et `token.ledger` ;
-- tests : `test/*.test.ts` (11 tests).
+- tests : `test/*.test.ts` (12 tests), dont un test du graphe lean en runtime.
 
 Écarts connus du MVP :
 
 - `session/fork` n'existe pas dans ACP v1 stable ;
 - Code Mode basic seulement (pas de `path`/`Bun` globals, pas de REPL) ;
 - pas de web, images, skills UI ;
-- `@opencode/core` reste un package npm monolithique : le profil lean retire les features runtime inutiles, pas les modules internes du bundle ;
+- le bundle npm `@opencode/core` contient encore les modules remplacés : le graphe ne les boote plus, mais un build Core tree-shaké demanderait un fork complet ;
 - pas de test Paseo automatisé (tests via SDK ACP).
 
 ## 5. Périmètre de la v1

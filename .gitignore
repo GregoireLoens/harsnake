@@ -7,3 +7,7 @@ dist/
 tmp-*
 coverage/
 .DS_Store
+
+# Vendored Core patch files mirror the npm dist layout
+!vendor/core-patch/dist/
+!vendor/core-patch/dist/**

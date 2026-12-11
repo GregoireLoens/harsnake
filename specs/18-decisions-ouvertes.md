@@ -100,10 +100,13 @@ Décision :
 - Proposition : épingler 2.5.1 au démarrage.
 - Impact : migrations, compatibilité.
 
-### Q-016 — Profil Core
+### Q-016 — Résolu : profil lean par patch Core
 
-- Proposition : `core-full` + stubs au MVP, `core-lean` ensuite.
-- Impact : délai, taille.
+- Décision : `core.profile: "lean"` par défaut.
+- `vendor/core-patch` ajoute `childReplacements` à `buildLocationServiceMap` et
+  `AppNodeBuilder.build` ; les nœuds optionnels de Location sont remplacés par des mocks.
+- Le profil `full` conserve le graphe complet.
+- Reste ouvert : supprimer physiquement les modules du bundle Core.
 
 ### Q-017 — Résolu : shell via terminal ACP
 

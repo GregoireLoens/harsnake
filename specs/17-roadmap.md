@@ -128,6 +128,10 @@ Livrer d'abord un ACP qui marche avec Paseo, puis réduire le Core, puis optimis
 - pas de dépendance UI/serveur ;
 - toutes les fonctions MVP conservées.
 
+État : le graphe Location lean et le patch Core sont implémentés et testés. La
+suppression physique des modules Core du bundle (tree-shaking/fork complet) reste
+ouverte et n'est pas nécessaire au comportement MVP.
+
 ## 8. Phase 6 — Extensions (optionnel)
 
 - Code Mode ;

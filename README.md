@@ -9,7 +9,7 @@ ACP-first personal coding harness built on OpenCode Core. No HTTP server, no TUI
 - `harsnake acp` — ACP stdio server (`initialize`, `session/new`, `load`, `list`, `resume`, `prompt`, `cancel`, `close`, `delete`, `set_mode`, `set_config_option`).
 - Durable sessions on OpenCode Core/SQLite, including `session/load` replay and resume after a process restart.
 - OpenAI-compatible providers (vLLM, Ollama, llama.cpp, LM Studio, DeepSeek, Qwen, GLM, OpenRouter, Together, Fireworks, Groq…).
-- `core.profile: "lean"` by default: watchers disabled, lean tool pruning, optional MCP/Code Mode; `full` restores the unpruned tool registry.
+- `core.profile: "lean"` by default: watchers disabled, lean tool pruning, optional MCP/Code Mode; the Location graph replaces unused optional nodes (artifacts, generation, voice, web search, forms, RPC, worktrees, direct MCP tools); `full` restores the unpruned graph and tool registry.
 - Lean direct tools (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `subagent`, `skill`) with ACP permission requests.
 - `shell` via the client's ACP terminal (`terminal/create` → `wait_for_exit` → `output` → `kill/release`), with a local `Bun`/Node fallback.
 - MCP stdio/HTTP servers passed by ACP `session/new` or `session/load`, exposed lazily through `mcp.list` / `mcp.describe` / `mcp.call` (direct MCP tools are hidden).
@@ -22,6 +22,10 @@ ACP-first personal coding harness built on OpenCode Core. No HTTP server, no TUI
 ```bash
 npm install
 ```
+
+`npm install` also runs `scripts/patch-core.mjs`, which applies the small
+`vendor/core-patch` change to `@opencode/core@2.5.1`. If you install with
+`--ignore-scripts`, run `npm run patch:core` once.
 
 Run from source:
 
@@ -103,7 +107,7 @@ npm test
 npm run typecheck
 ```
 
-The suite (11 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP lazy gateway, subagents, Code Mode, core-lean profile, cancellation, restart/load replay, list/delete, token usage, and config merging.
+The suite (12 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP lazy gateway, subagents, Code Mode, core-lean graph replacements, cancellation, restart/load replay, list/delete, token usage, and config merging.
 
 ## Architecture
 
@@ -117,11 +121,19 @@ src/main.ts
   ├─ src/tools/shell.ts     ACP terminal shell (+ local fallback)
   ├─ src/config.ts          config + database path
   └─ OpenCode Core          Session, Bus, Tool, Permission, MCP, SQLite
+       └─ vendor/core-patch  childReplacements for the lean Location graph
 ```
+
+The `core-lean` profile is a real graph replacement, not only a tool filter:
+`Artifact`, `Generate`, `Voice`, `UsageLimits`, `WebSearch`, `Reference`, `Form`,
+`Rpc`, `WorktreeStrategies`, and `McpTool` are mocked with dependency-free layers
+in every Location instance. The three-line Core patch is vendored under
+[`vendor/core-patch`](vendor/core-patch/) and applied by `npm install`; see
+[`scripts/vendor-core.mjs`](scripts/vendor-core.mjs) to regenerate it.
 
 ## MVP limitations
 
-- `@opencode/core` is published as one package: the lean profile avoids optional runtime features, but internal Core modules cannot be tree-shaken without vendoring/forking Core.
+- The lean graph replaces optional Location nodes, but the `@opencode/core` npm package still ships their modules; a tree-shaken Core build would require a full source fork/build.
 - Code Mode is opt-in and uses Core basic mode; full Code Mode (`path`/`Bun` globals) is not enabled.
 - No web / image generation / skills UI yet; Core subagents work through the `subagent` tool.
 - No `session/fork` (not in ACP v1 stable).

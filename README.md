@@ -136,11 +136,19 @@ in every Location instance. The three-line Core patch is vendored under
 
 ## MVP limitations
 
-- The lean graph replaces optional Location nodes, but the `@opencode/core` npm package still ships their modules; a tree-shaken Core build would require a full source fork/build.
-- No web / image generation / skills UI yet; Core subagents work through the `subagent` tool.
+- The lean graph replaces optional Location nodes, but the `@opencode/core` npm package still ships their modules; a tree-shaken Core build is a v2 optimization, not an MVP behavior.
 - `session/fork` is a Harsnake ACP extension (ACP v1 has no stable fork method); clients that do not call it are unaffected.
 - MCP resources/prompts/OAuth are not exposed.
 - One process per agent; multi-session sharing the same `cwd` shares a Core instance.
+
+## Optional extensions (phase 2)
+
+- `webfetch` / `websearch` with the `network` permission;
+- image/video generation providers and media storage;
+- a skills UI beyond the existing `skill` tool;
+- physically tree-shaken `core-min` build.
+
+These are specified as extensions in [`specs/22-skills-commandes-extensions.md`](specs/22-skills-commandes-extensions.md) and are disabled by default.
 
 ## License
 

@@ -89,10 +89,15 @@ Implémenté et testé :
 - usage tokens dans `_meta["harsnake/usage"]` et `token.ledger` ;
 - tests : `test/*.test.ts` (16 tests), dont un test du graphe lean en runtime, un test Code Mode full, un test Code Mode agents, un test fork et un test Paseo.
 
-Écarts connus du MVP :
+Optimisation v2 :
 
-- pas de web, images, skills UI ;
-- le bundle npm `@opencode/core` contient encore les modules remplacés : le graphe ne les boote plus, mais un build Core tree-shaké demanderait un fork complet.
+- le bundle npm `@opencode/core` contient encore les modules remplacés : le graphe ne les boote plus, mais un build Core tree-shaké reste à faire.
+
+Extensions phase 2 (hors MVP, désactivées par défaut) :
+
+- `webfetch` / `websearch` avec permission `network` ;
+- génération d'images/vidéos et stockage média ;
+- skills UI au-delà de l'outil `skill`.
 
 ## 5. Périmètre de la v1
 

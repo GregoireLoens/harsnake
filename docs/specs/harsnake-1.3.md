@@ -38,7 +38,7 @@ La 1.3 conserve les principes de la 1.0 : un binaire Rust, CLI + ACP, auto-appro
 
 - Credentials ambiants AWS Bedrock / Google Vertex.
 - Exposition ACP des sessions enfants si le client annonce `subagents`.
-- Fusion automatique des worktrees de sous-agents (sinon merge manuel).
+- Commit automatique des changements appliqués (l'application reste dans le working tree).
 
 ### 2.3 Won't
 
@@ -62,7 +62,7 @@ La 1.3 conserve les principes de la 1.0 : un binaire Rust, CLI + ACP, auto-appro
 | D5 | Thinking | 7 niveaux Pi, `thinkingLevelMap` par modèle, budgets et adaptive |
 | D6 | Sous-agents | `spawn_agent` bloquant et background, contexte neuf, profils, profondeur 2 |
 | D7 | Parallélisme | plusieurs sous-agents en parallèle, max 4 actifs |
-| D8 | Worktree | `isolation = "worktree"` supporté en 1.3, merge manuel par défaut |
+| D8 | Worktree | `isolation = "worktree"` + `agent_apply` **direct** dans le workspace parent |
 | D9 | ACP | `configOptions.model` groupé par provider ; `thought_level` recalculé par modèle |
 | D10 | Paseo | provider config standard, sans plugin/icône custom |
 
@@ -230,21 +230,32 @@ Profils built-in : `general`, `explore`, `review`. Les profils projet peuvent le
 - **SUB-13** : les sous-agents sont auto-approuvés comme le parent.
 - **SUB-14** : l'usage et le coût des enfants sont agrégés dans la session parente et dans `usage_update`.
 - **SUB-15** : `spawn_agent` est bloquant par défaut ; `background = true` retourne immédiatement un `agentId`.
-- **SUB-16** : `spawn_agent` prend `description`, `prompt`, `agent`, `model?`, `thinking?`, `isolation?` (`shared|read_only|worktree`), `background?`, `context_files?`.
+- **SUB-16** : `spawn_agent` prend `description`, `prompt`, `agent`, `model?`, `thinking?`, `isolation?` (`shared|read_only|worktree`), `background?`, `apply?`, `context_files?`.
+- **SUB-17** : un agent enfant ne peut pas modifier le prompt système du parent ni ses tools.
+- **SUB-18** : les sous-agents sont visibles comme un `tool_call` ACP `kind: "other"`, titre `Subagent: <nom>`, avec statut et résultat résumé.
+- **SUB-19** : si le client ACP annonce `subagents`, Harsnake DEVRAIT exposer les sessions enfants (`subagent_update`, `session_message`) ; sinon le résultat reste un tool result.
+- **SUB-20** : un sous-agent bloqué/timeout produit un résultat `failed` avec raison, sans boucle infinie.
 - **SUB-26 — background** : un sous-agent background publie son état (`queued|running|completed|failed|cancelled`) via `agent_status` et les événements ACP ; le parent peut continuer ses outils pendant ce temps.
-- **SUB-27 — cycle de vie** : outils `agent_status(id)`, `agent_wait(id, timeout_ms)`, `agent_cancel(id)`, `agent_send(id, prompt)` et `agent_list()` ; `agent_wait` retourne le résultat final ou `timeout`.
+- **SUB-27 — cycle de vie** : outils `agent_status(id)`, `agent_wait(id, timeout_ms)`, `agent_cancel(id)`, `agent_send(id, prompt)`, `agent_apply(id)` et `agent_list()` ; `agent_wait` retourne le résultat final ou `timeout`.
 - **SUB-28 — fin de tour parent** : avant de rendre la réponse finale, le parent DOIT attendre les sous-agents actifs (ou les annuler sur `--cancel-children` explicite). Aucun enfant détaché en 1.3.
-- **SUB-29 — worktree** : `isolation = "worktree"` crée un worktree git dédié sur une branche `harsnake/subagent-<id>` ; le résultat contient chemin, branche, commit et diffstat. La fusion est manuelle en 1.3.
-- **SUB-30 — worktree cleanup** : un worktree sans changement est supprimé automatiquement ; un worktree avec changements est conservé et listé par `agent_status`.
+- **SUB-29 — worktree** : `isolation = "worktree"` crée un worktree git dédié sur une branche `harsnake/subagent-<id>` ; le résultat contient chemin, branche, commit et diffstat. `agent_apply(id)` applique **directement** le diff dans le working tree du parent.
+- **SUB-30 — worktree cleanup** : un worktree sans changement est supprimé automatiquement ; après `agent_apply` réussi, le worktree est supprimé par défaut (`cleanup = true`) ; en cas de conflit, il est conservé.
 - **SUB-31 — concurrence** : maximum 4 sous-agents actifs par session, background inclus ; les spawns au-delà attendent ou échouent avec un message explicite.
 - **SUB-32 — timeouts** : chaque sous-agent a `max_duration` (défaut 15 min) et `max_turn_requests`; à l'expiration il est annulé et retourne `failed`/`timeout`.
 - **SUB-33 — notifications** : les transitions background sont émises comme `tool_call_update` ACP et, si disponible, `subagent_update`.
 - **SUB-34 — reprise** : les sous-agents ne survivent pas au redémarrage du process ; le statut est perdu et le parent est informé.
 - **SUB-35 — isolation des écritures** : deux sous-agents background qui écrivent ne peuvent pas partager le même worktree ; worktree distinct par agent.
-- **SUB-17** : un agent enfant ne peut pas modifier le prompt système du parent ni ses tools.
-- **SUB-18** : les sous-agents sont visibles comme un `tool_call` ACP `kind: "other"`, titre `Subagent: <nom>`, avec statut et résultat résumé.
-- **SUB-19** : si le client ACP annonce `subagents`, Harsnake DEVRAIT exposer les sessions enfants (`subagent_update`, `session_message`) ; sinon le résultat reste un tool result.
-- **SUB-20** : un sous-agent bloqué/timeout produit un résultat `failed` avec raison, sans boucle infinie.
+- **SUB-36 — agent_apply** : `agent_apply(id, cleanup = true, check_only = false)` :
+  - vérifie que l'enfant est `completed` ;
+  - calcule le patch entre le commit de base et le HEAD du worktree ;
+  - exécute `git apply --check` puis `git apply` dans le workspace parent ;
+  - retourne `applied | no_changes | conflict | not_ready` ;
+  - ne crée aucun commit ;
+  - n'applique jamais partiellement.
+- **SUB-37 — conflit** : en cas de conflit ou de working tree parent incompatible, aucun fichier n'est modifié, le worktree est conservé et le résultat contient les fichiers en conflit.
+- **SUB-38 — application automatique** : `spawn_agent(..., apply = true)` applique directement le worktree à la fin si l'enfant réussit ; en cas de conflit, le résultat est `apply_conflict` et le worktree reste disponible.
+- **SUB-39 — visibilité** : après `agent_apply`, le parent voit les fichiers modifiés dans son `git diff` et peut les réviser avant commit ; `agent_apply` ne commit pas.
+- **SUB-40 — sécurité** : `agent_apply` refuse un worktree qui ne correspond pas à un sous-agent de la session, un patch hors workspace, ou un enfant non terminé.
 
 ### 7.2 Contexte et sécurité
 
@@ -278,7 +289,7 @@ harsnake run "..." --cancel-children
 - **CLI13-03** : `--model provider/model` est la forme canonique ; alias unique accepté.
 - **CLI13-04** : `run --agent <profil>` lance le prompt avec ce profil (agent racine) ; `--cancel-children` annule les sous-agents actifs à la fin du tour au lieu de les attendre.
 - **CLI13-05** : `models --refresh` effectue la découverte réseau ; sans refresh, cache/fallback.
-- **CLI13-06** : `agent_status`, `agent_wait`, `agent_cancel`, `agent_send`, `agent_list` sont des outils du modèle, pas des commandes CLI.
+- **CLI13-06** : `agent_status`, `agent_wait`, `agent_cancel`, `agent_send`, `agent_apply` et `agent_list` sont des outils du modèle, pas des commandes CLI.
 
 ### 8.2 ACP / Paseo
 
@@ -316,32 +327,33 @@ harsnake run "..." --cancel-children
 
 ### 10.2 Thinking
 
-- **TEST13-07** : mapping des 7 niveaux pour OpenAI, OpenRouter, OpenCode Go, DeepSeek, Mistral, local.
-- **TEST13-08** : niveaux non supportés absents et rejetés ; `off` absent pour always-thinking.
-- **TEST13-09** : conservation des signatures/reasoning items sur plusieurs tours.
-- **TEST13-10** : ACP `thought_level` recalculé après changement de modèle.
-- **TEST13-11** : budgets vs `max_tokens` et erreurs actionnables.
+- **TEST13-08** : mapping des 7 niveaux pour OpenAI, OpenRouter, OpenCode Go, DeepSeek, Mistral, local.
+- **TEST13-09** : niveaux non supportés absents et rejetés ; `off` absent pour always-thinking.
+- **TEST13-10** : conservation des signatures/reasoning items sur plusieurs tours.
+- **TEST13-11** : ACP `thought_level` recalculé après changement de modèle.
+- **TEST13-12** : budgets vs `max_tokens` et erreurs actionnables.
 
 ### 10.3 Sous-agents
 
-- **TEST13-12** : `spawn_agent` bloquant avec mock provider ; résultat et usage.
-- **TEST13-13** : plusieurs spawns en parallèle, max 4.
-- **TEST13-14** : profondeur 2, refus au-delà.
-- **TEST13-15** : annulation parent → enfants.
-- **TEST13-16** : profil explore read-only, refus des writes.
-- **TEST13-17** : résultat tronqué à 16 Kio et résumé.
-- **TEST13-18** : erreur enfant → tool result `failed`, parent continue.
-- **TEST13-19** : background `agent_status`/`agent_wait`/`agent_cancel`/`agent_send` et attente en fin de tour.
-- **TEST13-20** : worktree isolation, branche, diffstat, cleanup sans changement, merge manuel.
-- **TEST13-21** : concurrence 4, timeout, mort du process sans orphelin.
+- **TEST13-13** : `spawn_agent` bloquant avec mock provider ; résultat et usage.
+- **TEST13-14** : plusieurs spawns en parallèle, max 4.
+- **TEST13-15** : profondeur 2, refus au-delà.
+- **TEST13-16** : annulation parent → enfants.
+- **TEST13-17** : profil explore read-only, refus des writes.
+- **TEST13-18** : résultat tronqué à 16 Kio et résumé.
+- **TEST13-19** : erreur enfant → tool result `failed`, parent continue.
+- **TEST13-20** : background `agent_status`/`agent_wait`/`agent_cancel`/`agent_send` et attente en fin de tour.
+- **TEST13-21** : worktree isolation, branche, diffstat, `agent_apply` direct, `apply = true`, cleanup, conflit sans modification partielle.
+- **TEST13-22** : concurrence 4, timeout, mort du process sans orphelin.
+- **TEST13-23** : `agent_apply` ne commit pas, refuse un enfant non terminé et un worktree d'une autre session.
 
 ### 10.4 Paseo
 
-- **TEST13-22** : Paseo liste tous les modèles du provider (sans plafond) et permet d'en choisir un.
-- **TEST13-23** : Paseo affiche les niveaux de thinking réels du modèle sélectionné.
-- **TEST13-24** : un sous-agent via `spawn_agent` apparaît comme tool call et termine.
-- **TEST13-25** : sessions ACP multiples avec providers/modèles différents.
-- **TEST13-26** : grand catalogue (1 000+ modèles) reste utilisable dans l'UI.
+- **TEST13-24** : Paseo liste tous les modèles du provider (sans plafond) et permet d'en choisir un.
+- **TEST13-25** : Paseo affiche les niveaux de thinking réels du modèle sélectionné.
+- **TEST13-26** : un sous-agent via `spawn_agent` apparaît comme tool call et termine.
+- **TEST13-27** : sessions ACP multiples avec providers/modèles différents.
+- **TEST13-28** : grand catalogue (1 000+ modèles) reste utilisable dans l'UI.
 
 ---
 
@@ -351,7 +363,7 @@ harsnake run "..." --cancel-children
 |---|---|---|
 | M1 — Providers | catalogue built-in + découverte, auth API key/local, OAuth | `models --refresh` + sélection |
 | M2 — Thinking | 7 niveaux, mappings provider, ACP | un modèle par API, niveaux corrects |
-| M3 — Sous-agents | profils, spawn bloquant/background, worktree, limites | tests SUB-01..35 |
+| M3 — Sous-agents | profils, spawn bloquant/background, worktree, `agent_apply`, limites | tests SUB-01..40 |
 | M4 — Paseo | tous les modèles sans plafond, thinking réel, sous-agents | Paseo E2E complet |
 | M5 — Release | docs, tests, packaging | v1.3.0 |
 
@@ -365,7 +377,7 @@ harsnake run "..." --cancel-children
 | Découverte réseau lente | démarrage lent | cache/offline, refresh explicite |
 | OAuth complexe | login cassé | flow mock, fallback API key, device flow headless |
 | Sous-agents coûteux | explosion tokens | budgets, profondeur 2, max 8/tour, attente fin de tour |
-| Concurrence d'écriture | conflits | read-only par défaut, worktree obligatoire pour background qui écrit |
+| Concurrence d'écriture | conflits | read-only par défaut, worktree obligatoire pour background qui écrit, `agent_apply` atomique |
 | Grand catalogue Paseo | UI lente | groupement provider, rendu incrémental, tests 1 000+ |
 | Secrets | fuite | auth.json 0600, redaction, tests |
 
@@ -374,15 +386,14 @@ harsnake run "..." --cancel-children
 ## 13. Décisions finales
 
 - **OAuth** : Must, providers OpenAI/ChatGPT et OpenRouter.
-- **Sous-agents** : bloquants + background, cycle de vie complet (`agent_status`, `agent_wait`, `agent_cancel`, `agent_send`, `agent_list`).
-- **Worktree** : Must en 1.3, merge manuel par défaut.
+- **Sous-agents** : bloquants + background, cycle de vie complet (`agent_status`, `agent_wait`, `agent_cancel`, `agent_send`, `agent_apply`, `agent_list`).
+- **Worktree** : Must en 1.3 ; `agent_apply` applique **directement** le diff dans le working tree du parent, sans commit, et conserve le worktree en cas de conflit.
 - **Catalogue** : built-in + découverte provider, fusionnés.
 - **Paseo** : aucun plafond de modèles.
 
 Points à confirmer à l'implémentation :
 
-1. **Merge worktree** : merge manuel uniquement, ou commande `agent_apply` en 1.3 ?
-2. **Providers custom** : Anthropic/Gemini restent-ils supportés uniquement comme endpoints custom, ou faut-il les remettre built-in plus tard ?
+1. **Providers custom** : Anthropic/Gemini restent-ils supportés uniquement comme endpoints custom, ou faut-il les remettre built-in plus tard ?
 
 ---
 
@@ -420,7 +431,8 @@ Points à confirmer à l'implémentation :
   "agent": "explore",
   "model": "opencode-go/deepseek-v4.1-flash",
   "thinking": "low",
-  "isolation": "read_only",
+  "isolation": "worktree",
+  "apply": true,
   "context_files": ["src/auth/mod.rs"]
 }
 ```

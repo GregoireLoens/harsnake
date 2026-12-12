@@ -258,6 +258,7 @@ The test suite covers CLI, ACP, OpenAI/Anthropic adapters, MCP stdio/HTTP, skill
 
 - [Harsnake 1.0 specification](docs/specs/harsnake-1.0.md)
 - [Harsnake 1.1 specification](docs/specs/harsnake-1.1.md)
+- [Harsnake 1.3 specification (draft)](docs/specs/harsnake-1.3.md)
 - [Implementation map](docs/implementation.md)
 - [Paseo E2E checklist](docs/e2e-paseo.md)
 

@@ -452,6 +452,13 @@ async fn config_options(config: &Config, session: &AcpSession) -> Vec<Value> {
     let model_options = config
         .models
         .iter()
+        .filter(|model| {
+            config
+                .providers
+                .get(&model.provider)
+                .map(|provider| provider.enabled)
+                .unwrap_or(true)
+        })
         .map(|m| {
             let default_thinking = m.effective_default_thinking(&config.default_thinking);
             let efforts = m

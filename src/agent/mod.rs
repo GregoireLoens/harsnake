@@ -410,9 +410,18 @@ impl Agent {
                 });
             }
             if response.usage.input > 0 || response.usage.output > 0 {
+                let cost = model
+                    .cost
+                    .as_ref()
+                    .map(|cost| {
+                        response.usage.input as f64 / 1_000_000.0 * cost.input
+                            + response.usage.output as f64 / 1_000_000.0 * cost.output
+                    })
+                    .unwrap_or(0.0);
                 sink.emit(AgentEvent::TokenUsage {
                     input: response.usage.input,
                     output: response.usage.output,
+                    cost,
                 });
             }
 
@@ -552,6 +561,7 @@ impl Agent {
                 sink.emit(AgentEvent::TokenUsage {
                     input: usage.input,
                     output: usage.output,
+                    cost: usage.cost,
                 });
             }
         }

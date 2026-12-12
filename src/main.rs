@@ -1313,8 +1313,12 @@ impl EventSink for NdjsonSink {
             AgentEvent::Usage { used, size } => json!({
                 "type": "usage_update", "seq": seq, "ts": ts, "used": used, "size": size
             }),
-            AgentEvent::TokenUsage { input, output } => json!({
-                "type": "token_usage", "seq": seq, "ts": ts, "input": input, "output": output, "total": input + output
+            AgentEvent::TokenUsage {
+                input,
+                output,
+                cost,
+            } => json!({
+                "type": "token_usage", "seq": seq, "ts": ts, "input": input, "output": output, "total": input + output, "cost": cost
             }),
             AgentEvent::CompactionStarted {
                 reason,

@@ -948,7 +948,11 @@ impl EventSink for ChildSink {
     fn emit(&self, event: AgentEvent) {
         match event {
             AgentEvent::Usage { .. } => {}
-            AgentEvent::TokenUsage { input, output } => {
+            AgentEvent::TokenUsage {
+                input,
+                output,
+                cost: _,
+            } => {
                 if let Ok(mut usage) = self.usage.try_lock() {
                     usage.input += input;
                     usage.output += output;

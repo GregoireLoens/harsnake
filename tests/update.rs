@@ -95,9 +95,9 @@ fn cli(dir: &Path, target: &Path, api: &str) -> std::process::Command {
 #[test]
 fn check_update_and_rollback() {
     let tmp = TempDir::new().unwrap();
-    let (asset, hash) = build_archive("1.1.1");
+    let (asset, hash) = build_archive("1.3.1");
     let asset_name = format!(
-        "harsnake-v1.1.1-{}.tar.gz",
+        "harsnake-v1.3.1-{}.tar.gz",
         if cfg!(target_arch = "aarch64") {
             "aarch64-unknown-linux-gnu"
         } else {
@@ -109,7 +109,7 @@ fn check_update_and_rollback() {
     serve(
         listener,
         serde_json::json!({
-            "tag_name": "v1.1.1",
+            "tag_name": "v1.3.1",
             "prerelease": false,
             "html_url": "https://example.test/release",
             "assets": [
@@ -136,7 +136,7 @@ fn check_update_and_rollback() {
         String::from_utf8_lossy(&output.stderr)
     );
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["latest"], "1.1.1");
+    assert_eq!(value["latest"], "1.3.1");
     assert_eq!(value["update_available"], true);
 
     let output = cli(tmp.path(), &target, &api)
@@ -151,7 +151,7 @@ fn check_update_and_rollback() {
     assert!(
         std::fs::read_to_string(&target)
             .unwrap()
-            .contains("fake 1.1.1")
+            .contains("fake 1.3.1")
     );
     assert!(target.with_extension("old").exists());
 
@@ -170,9 +170,9 @@ fn check_update_and_rollback() {
 #[test]
 fn checksum_failure_keeps_current_binary() {
     let tmp = TempDir::new().unwrap();
-    let (asset, _) = build_archive("1.1.1");
+    let (asset, _) = build_archive("1.3.1");
     let asset_name = format!(
-        "harsnake-v1.1.1-{}.tar.gz",
+        "harsnake-v1.3.1-{}.tar.gz",
         if cfg!(target_arch = "aarch64") {
             "aarch64-unknown-linux-gnu"
         } else {
@@ -184,7 +184,7 @@ fn checksum_failure_keeps_current_binary() {
     serve(
         listener,
         serde_json::json!({
-            "tag_name": "v1.1.1",
+            "tag_name": "v1.3.1",
             "prerelease": false,
             "html_url": "https://example.test/release",
             "assets": [

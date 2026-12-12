@@ -196,12 +196,6 @@ impl AcpServer {
                     .map_err(|e| (-32603, e.to_string()))?
                     .clone();
                 let thinking = model.effective_default_thinking(&self.config.default_thinking);
-                let runtime = Arc::new(SessionRuntime::new(
-                    format!("sess_{}", ulid::Ulid::new()),
-                    cwd.clone(),
-                    model.id.clone(),
-                    thinking.clone(),
-                ));
                 let tools = Arc::new(
                     ToolRegistry::new(cwd.clone())
                         .with_skill_roots(
@@ -216,6 +210,15 @@ impl AcpServer {
                     tools,
                     true,
                 ));
+                let runtime = Arc::new(
+                    SessionRuntime::new(
+                        format!("sess_{}", ulid::Ulid::new()),
+                        cwd.clone(),
+                        model.id.clone(),
+                        thinking.clone(),
+                    )
+                    .with_subagents(agent.subagents().expect("root agent has subagents")),
+                );
                 let session = Arc::new(AcpSession {
                     id: runtime.id.clone(),
                     agent,
@@ -339,6 +342,7 @@ impl AcpServer {
                             Vec::new(),
                             &sink,
                             token.clone(),
+                            false,
                         )
                         .await;
                     *session_clone.cancel.lock().await = None;
@@ -441,7 +445,10 @@ async fn config_options(config: &Config, session: &AcpSession) -> Vec<Value> {
     let model = config
         .model(&state.model)
         .cloned()
-        .unwrap_or_else(|| config.models[0].clone());
+        .or_else(|| config.models.first().cloned());
+    let Some(model) = model else {
+        return Vec::new();
+    };
     let model_options = config
         .models
         .iter()
@@ -449,6 +456,7 @@ async fn config_options(config: &Config, session: &AcpSession) -> Vec<Value> {
             let default_thinking = m.effective_default_thinking(&config.default_thinking);
             let efforts = m
                 .thinking
+                .levels
                 .iter()
                 .map(|level| {
                     json!({
@@ -458,15 +466,37 @@ async fn config_options(config: &Config, session: &AcpSession) -> Vec<Value> {
                     })
                 })
                 .collect::<Vec<_>>();
+            let provider_name = config
+                .providers
+                .get(&m.provider)
+                .and_then(|p| p.name.clone())
+                .unwrap_or_else(|| m.provider.clone());
             json!({
                 "value": m.id,
-                "name": m.display_name(),
-                "_meta": {"reasoningEfforts": efforts}
+                "name": format!("{} · {}", provider_name, m.display_name()),
+                "group": provider_name,
+                "_meta": {
+                    "provider": m.provider,
+                    "providerName": provider_name,
+                    "reasoningEfforts": efforts
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    let groups = config
+        .providers
+        .iter()
+        .filter(|(_, provider)| provider.enabled)
+        .map(|(id, provider)| {
+            json!({
+                "id": id,
+                "name": provider.name.clone().unwrap_or_else(|| id.clone())
             })
         })
         .collect::<Vec<_>>();
     let thinking_options = model
         .thinking
+        .levels
         .iter()
         .map(|t| json!({"value": t, "name": thinking_name(t)}))
         .collect::<Vec<_>>();
@@ -477,7 +507,8 @@ async fn config_options(config: &Config, session: &AcpSession) -> Vec<Value> {
             "category": "model",
             "type": "select",
             "currentValue": model.id,
-            "options": model_options
+            "options": model_options,
+            "_meta": {"groups": groups}
         }),
         json!({
             "id": "thought_level",
@@ -493,9 +524,12 @@ async fn config_options(config: &Config, session: &AcpSession) -> Vec<Value> {
 fn thinking_name(level: &str) -> &str {
     match level {
         "off" => "Off",
+        "minimal" => "Minimal",
         "low" => "Low",
         "medium" => "Medium",
         "high" => "High",
+        "xhigh" => "Extra High",
+        "max" => "Max",
         other => other,
     }
 }
@@ -633,6 +667,7 @@ impl EventSink for AcpSink {
                 }
             }
             AgentEvent::TurnFinished { .. } | AgentEvent::Error { .. } => {}
+            AgentEvent::TokenUsage { .. } => {}
         }
     }
 }

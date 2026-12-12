@@ -1,6 +1,6 @@
 # Harsnake 1.3 — Spécification
 
-> **Statut** : v0.2, décisions intégrées — prête pour implémentation
+> **Statut** : v1.0, implémentée dans Harsnake 1.3.0
 > **Date** : 2026-12-12
 > **Portée** : Harsnake 1.3.0
 > **Base** : Harsnake 1.1 (installation, self-update, README)

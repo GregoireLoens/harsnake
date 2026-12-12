@@ -29,7 +29,7 @@ fn models_json() {
         String::from_utf8_lossy(&output.stderr)
     );
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["models"][0]["id"], "mock");
+    assert_eq!(value["models"][0]["id"], "mock/mock");
 }
 
 #[test]
@@ -241,7 +241,14 @@ default_thinking = "medium"
         String::from_utf8_lossy(&output.stderr)
     );
     let request = fs::read_to_string(tmp.path().join("requests.jsonl")).unwrap();
-    assert!(request.contains("\"model\":\"mock-thinker\""));
+    assert!(
+        request.contains("\"model\":\"mock/mock-thinker\""),
+        "{request}"
+    );
+    assert!(
+        request.contains("\"provider_model\":\"mock-thinker\""),
+        "{request}"
+    );
     assert!(request.contains("\"thinking\":\"high\""));
 }
 
@@ -319,4 +326,234 @@ fn max_turn_requests_guard() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn providers_add_and_remove() {
+    let tmp = TempDir::new().unwrap();
+    let config = write_config(tmp.path(), 128000, 8192, 8192);
+    let scenario = simple(tmp.path(), &config);
+    let path = tmp.path().join("extra.toml");
+    let output = cli_command(tmp.path(), &config, &scenario)
+        .env("HARSNAKE_CONFIG", &path)
+        .args([
+            "providers",
+            "add",
+            "demo",
+            "--api",
+            "openai-completions",
+            "--base-url",
+            "https://demo.test/v1",
+            "--auth",
+            "none",
+            "--name",
+            "Demo",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("[providers.demo]"), "{text}");
+    assert!(
+        text.contains("base_url = \"https://demo.test/v1\""),
+        "{text}"
+    );
+
+    let output = cli_command(tmp.path(), &config, &scenario)
+        .env("HARSNAKE_CONFIG", &path)
+        .args(["providers", "list", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let demo = value["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|provider| provider["id"] == "demo")
+        .unwrap();
+    assert_eq!(demo["configured"], true);
+
+    let output = cli_command(tmp.path(), &config, &scenario)
+        .env("HARSNAKE_CONFIG", &path)
+        .args(["providers", "remove", "demo", "--yes"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !fs::read_to_string(&path)
+            .unwrap()
+            .contains("providers.demo")
+    );
+}
+
+#[test]
+fn config_migrate_to_13() {
+    let tmp = TempDir::new().unwrap();
+    let config = tmp.path().join("harsnake.toml");
+    fs::write(
+        &config,
+        r#"default_model = "mock"
+default_thinking = "off"
+
+[providers.openai]
+kind = "openai"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+
+[providers.anthropic]
+kind = "anthropic"
+base_url = "https://api.anthropic.com"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[providers.mock]
+kind = "mock"
+base_url = "mock://local"
+
+[[models]]
+id = "mock"
+provider = "mock"
+model = "mock"
+context_window = 128000
+max_output_tokens = 2048
+thinking = ["off"]
+default_thinking = "off"
+
+[compaction]
+enabled = true
+reserve_tokens = 8192
+keep_recent_tokens = 8192
+"#,
+    )
+    .unwrap();
+    let scenario = simple(tmp.path(), &config);
+    let output = cli_command(tmp.path(), &config, &scenario)
+        .args(["config", "migrate", "--to", "3"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = fs::read_to_string(&config).unwrap();
+    assert!(!text.contains("kind ="), "{text}");
+    assert!(text.contains("api = \"openai-completions\""), "{text}");
+    assert!(text.contains("api = \"anthropic-messages\""), "{text}");
+    assert!(text.contains("api = \"mock\""), "{text}");
+    let output = cli_command(tmp.path(), &config, &scenario)
+        .args(["models", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn agents_list_json() {
+    let tmp = TempDir::new().unwrap();
+    let config = write_config(tmp.path(), 128000, 8192, 8192);
+    let scenario = simple(tmp.path(), &config);
+    let output = cli_command(tmp.path(), &config, &scenario)
+        .args(["agents", "list", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let names = value["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|agent| agent["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["explore", "general", "review"]);
+    let explore = value["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["name"] == "explore")
+        .unwrap();
+    assert_eq!(explore["read_only"], true);
+    assert_eq!(explore["allow_subagents"], false);
+}
+
+#[test]
+fn auth_login_status_logout() {
+    let tmp = TempDir::new().unwrap();
+    let config = write_config(tmp.path(), 128000, 8192, 8192);
+    let scenario = simple(tmp.path(), &config);
+    let auth_file = tmp.path().join("auth.json");
+    let output = cli_command(tmp.path(), &config, &scenario)
+        .env("HARSNAKE_AUTH_FILE", &auth_file)
+        .args(["auth", "login", "mock", "--api-key", "sk-test"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = cli_command(tmp.path(), &config, &scenario)
+        .env("HARSNAKE_AUTH_FILE", &auth_file)
+        .args(["auth", "status", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        value["stored"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["provider"] == "mock")
+    );
+    let output = cli_command(tmp.path(), &config, &scenario)
+        .env("HARSNAKE_AUTH_FILE", &auth_file)
+        .args(["auth", "logout", "mock"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(!auth_file.exists() || !fs::read_to_string(&auth_file).unwrap().contains("sk-test"));
+}
+
+#[test]
+fn root_agent_profile_restricts_tools() {
+    let tmp = TempDir::new().unwrap();
+    let config = write_config(tmp.path(), 128000, 8192, 8192);
+    let scenario = write_scenario(
+        tmp.path(),
+        r#"{"steps":[
+            {"emit":{"tool_calls":[{"id":"w1","name":"write_file","arguments":{"path":"root-forbidden.txt","content":"nope"}}]}},
+            {"emit":{"text":"done","stop_reason":"end_turn"}}
+        ]}"#,
+    );
+    let output = cli_command(tmp.path(), &config, &scenario)
+        .args(["run", "--agent", "explore", "inspect"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!tmp.path().join("root-forbidden.txt").exists());
 }

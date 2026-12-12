@@ -27,6 +27,8 @@ pub struct Message {
     pub role: Role,
     pub text: String,
     pub thinking: String,
+    pub thinking_signature: Option<String>,
+    pub provider_items: Vec<Value>,
     pub tool_calls: Vec<ToolCall>,
     pub tool_call_id: Option<String>,
     pub tool_result: Option<ToolResult>,
@@ -38,6 +40,8 @@ impl Message {
             role: Role::System,
             text: text.into(),
             thinking: String::new(),
+            thinking_signature: None,
+            provider_items: Vec::new(),
             tool_calls: Vec::new(),
             tool_call_id: None,
             tool_result: None,
@@ -49,6 +53,8 @@ impl Message {
             role: Role::User,
             text: text.into(),
             thinking: String::new(),
+            thinking_signature: None,
+            provider_items: Vec::new(),
             tool_calls: Vec::new(),
             tool_call_id: None,
             tool_result: None,
@@ -64,6 +70,27 @@ impl Message {
             role: Role::Assistant,
             text: text.into(),
             thinking: thinking.into(),
+            thinking_signature: None,
+            provider_items: Vec::new(),
+            tool_calls,
+            tool_call_id: None,
+            tool_result: None,
+        }
+    }
+
+    pub fn assistant_with_state(
+        text: impl Into<String>,
+        thinking: impl Into<String>,
+        thinking_signature: Option<String>,
+        provider_items: Vec<Value>,
+        tool_calls: Vec<ToolCall>,
+    ) -> Self {
+        Self {
+            role: Role::Assistant,
+            text: text.into(),
+            thinking: thinking.into(),
+            thinking_signature,
+            provider_items,
             tool_calls,
             tool_call_id: None,
             tool_result: None,
@@ -75,6 +102,8 @@ impl Message {
             role: Role::Tool,
             text: result.content.clone(),
             thinking: String::new(),
+            thinking_signature: None,
+            provider_items: Vec::new(),
             tool_calls: Vec::new(),
             tool_call_id: Some(result.tool_call_id.clone()),
             tool_result: Some(result),
@@ -84,6 +113,16 @@ impl Message {
     pub fn estimate_tokens(&self) -> u64 {
         let chars = self.text.len()
             + self.thinking.len()
+            + self
+                .thinking_signature
+                .as_ref()
+                .map(String::len)
+                .unwrap_or(0)
+            + self
+                .provider_items
+                .iter()
+                .map(|item| item.to_string().len())
+                .sum::<usize>()
             + self
                 .tool_calls
                 .iter()

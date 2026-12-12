@@ -64,6 +64,6 @@ fn project_config_overrides_user_config() {
             std::env::set_var("HARSNAKE_CONFIG", value);
         }
     }
-    assert_eq!(cfg.default_model, "project");
+    assert_eq!(cfg.default_model, "mock/project");
     assert!(cfg.model("project").is_some());
 }

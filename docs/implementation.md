@@ -1,37 +1,43 @@
-# Harsnake 1.0 / 1.1 — implementation map
+# Harsnake 1.3 — implementation map
 
 | Area | Code | Verification |
 |---|---|---|
-| CLI (`run`, `models`, `skills`, `acp`, version) | `src/main.rs` | `tests/cli.rs` |
-| Config merge/validation, providers/models, compaction, skills, MCP | `src/config.rs` | `tests/config.rs`, CLI tests |
-| OpenAI-compatible streaming/tools/thinking | `src/providers/openai.rs` | `tests/openai_provider.rs` |
-| Anthropic messages/streaming/thinking | `src/providers/anthropic.rs` | `tests/anthropic_provider.rs` |
-| Scripted mock provider | `src/providers/mock.rs` | all E2E tests |
-| Agent loop, retries, tools, skills, compaction | `src/agent/mod.rs` | CLI/ACP tests |
-| Native tools + path confinement + bash process groups | `src/tools/mod.rs` | CLI/ACP tests, MCP tests |
+| CLI (`run`, `providers`, `auth`, `models`, `agents`, `config migrate`, `skills`, `acp`) | `src/main.rs` | `tests/cli.rs`, `tests/providers_1_3.rs` |
+| Config merge/validation, canonical ids, profiles, compaction | `src/config.rs` | `tests/config.rs`, `tests/providers_1_3.rs` |
+| Built-in provider catalog, discovery cache, discovered-model parsing | `src/catalog.rs` | `tests/providers_1_3.rs` |
+| API keys, commands, headers, OAuth PKCE/device/refresh | `src/auth.rs` | `tests/providers_1_3.rs`, `src/auth.rs` unit test |
+| OpenAI Chat Completions + local thinking formats | `src/providers/openai.rs` | `tests/openai_provider.rs`, `tests/thinking_1_3.rs` |
+| OpenAI Responses + reasoning item replay | `src/providers/openai_responses.rs` | `tests/thinking_1_3.rs` |
+| Anthropic adaptive/budget thinking + signatures | `src/providers/anthropic.rs` | `tests/anthropic_provider.rs`, `tests/thinking_1_3.rs` |
+| Google Gemini streaming + thinking levels | `src/providers/google.rs` | `tests/thinking_1_3.rs` |
+| Scripted mock provider with prompt routing | `src/providers/mock.rs` | all E2E tests, subagent tests |
+| Agent loop, retries, thinking, skills, compaction | `src/agent/mod.rs` | CLI/ACP tests |
+| Subagent profiles, lifecycle, limits, usage, worktrees | `src/subagent.rs`, `src/worktree.rs` | `tests/subagents_1_3.rs` |
+| Native tools + profile filtering + path confinement | `src/tools/mod.rs` | CLI/ACP tests, subagent tests |
 | MCP stdio + HTTP, namespacing, schemas | `src/mcp/mod.rs` | `tests/mcp.rs`, Paseo E2E |
 | Agent Skills discovery/loading/metadata | `src/skills/mod.rs` | `tests/skills.rs`, CLI/ACP tests |
-| ACP v1 server, sessions, config options, commands, cancellation | `src/acp/mod.rs` | `tests/acp.rs`, Paseo E2E |
+| ACP v1 server, grouped models, dynamic thought levels, subagent calls | `src/acp/mod.rs` | `tests/acp.rs`, Paseo E2E |
 | Installer + Paseo provider registration | `scripts/install.sh` | `tests/install.rs` |
 | Release packaging | `scripts/release.sh` | release dry-run |
 | Self-update, check JSON, rollback | `src/update.rs`, `src/main.rs` | `tests/update.rs` |
 
 ## Verification
 
-`cargo test` runs 34 integration tests (CLI, ACP, OpenAI/Anthropic adapters, MCP stdio/HTTP, skills, config, install, update). `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` are clean. Release binary: ~6.0 MiB, startup ~0.7 ms p50, idle ACP RSS ~6.6 MiB.
+`cargo test` covers CLI commands, ACP, provider/model discovery and caching, auth precedence and OAuth device/refresh, all four API dialects, seven thinking levels and always-thinking models, reasoning/signature replay, subagents (blocking, background, read-only, depth, concurrency, cancellation, worktrees, direct apply), MCP, skills, config migration, install, and update.
 
-Real-provider smoke (OpenCode Go, `deepseek-v4.1-flash`): a text prompt returned `OK`; a tool prompt created `/tmp/harsnake-real/hello-real.txt` with `real tool OK` through the `write_file` and `bash` tools. OpenCode Go requests include the required `x-opencode-session` header.
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `./scripts/check-readme.sh` are clean. See the test counts and release evidence in the release notes.
 
-`scripts/install.sh --paseo` was run against a local release feed and registered the config provider in `~/.paseo/config.json`; `paseo_list_models` returned the four configured models from the installed 1.1 binary.
+## Notable 1.3 choices
 
-## Deliberate 1.0 choices
-
-- ACP v1 is implemented directly over JSON-RPC stdio instead of pulling the full SDK; the protocol behavior is covered by ACP tests and Paseo.
-- MCP is implemented directly over stdio and Streamable HTTP; Paseo's injected HTTP MCP server is supported and exercised.
-- `session/load` remains unsupported in 1.0 (as specified). Paseo may show persistence capabilities, but Harsnake does not advertise `loadSession`.
-- Paseo 0.18.2 does not advertise `session.compaction` to custom ACP providers, so compaction is silent in its UI while remaining active and logged.
-- Anthropic is implemented as a Should/1.0.x provider; the acceptance targets are OpenAI, OpenCode Go and local llama.cpp.
-- The Paseo custom-icon/plugin feature was cancelled for 1.1 (user decision). Paseo uses the regular `agents.providers.harsnake` ACP entry, optionally registered by `install.sh --paseo`.
+- Provider configs are additive: legacy `kind = "openai"` maps to `api = "openai-completions"`, while `harsnake config migrate --to 3` writes the new form explicitly.
+- Built-in model metadata is a fallback; provider discovery wins, explicit `[[models]]` overrides metadata without duplicating entries.
+- Short model aliases are accepted only when unique; canonical ids are always `provider/model`.
+- Auth precedence is runtime `--api-key` > `auth.json` > config key/command > environment.
+- OAuth covers OpenAI/ChatGPT (PKCE loopback) and OpenRouter (PKCE + JSON token exchange), plus a generic device flow for providers that require it.
+- The mock provider selects scenario steps by prompt, which allows parent/child/grandchild tests to share one deterministic scenario file.
+- Subagent background children that write default to a dedicated git worktree; blocking children share the parent cwd unless `worktree` is requested.
+- `agent_apply` is atomic: `git apply --check` runs before `git apply`; conflicts leave the parent and worktree untouched.
+- Paseo uses a regular `agents.providers.harsnake` ACP entry; no plugin or custom icon is involved.
 
 ## Paseo evidence
 

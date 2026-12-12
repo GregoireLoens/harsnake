@@ -7,30 +7,29 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Provider, ProviderRequest, ProviderResponse, ToolSpec, openai_endpoint, take_sse_event,
+    Provider, ProviderRequest, ProviderResponse, ToolSpec, apply_auth_headers, openai_endpoint,
+    take_sse_event,
 };
+use crate::auth::ResolvedAuth;
+use crate::config::{ModelConfig, ThinkingFormat};
 use crate::error::{ProviderError, ProviderErrorKind};
 use crate::events::{AgentEvent, EventSink};
 use crate::messages::{FinishReason, Message, Role, ToolCall, Usage};
 
 pub struct OpenAiProvider {
     base_url: String,
-    api_key: Option<String>,
-    headers_env: BTreeMap<String, String>,
+    auth: ResolvedAuth,
+    model: ModelConfig,
     session_id: String,
     client: Client,
 }
 
 impl OpenAiProvider {
-    pub fn new(
-        base_url: String,
-        api_key: Option<String>,
-        headers_env: BTreeMap<String, String>,
-    ) -> Self {
+    pub fn new(base_url: String, auth: ResolvedAuth, model: ModelConfig) -> Self {
         Self {
             base_url,
-            api_key,
-            headers_env,
+            auth,
+            model,
             session_id: format!("ses_{}", ulid::Ulid::new()),
             client: Client::new(),
         }
@@ -49,7 +48,33 @@ impl OpenAiProvider {
             body["tool_choice"] = json!("auto");
         }
         if req.thinking != "off" {
-            body["reasoning_effort"] = json!(req.thinking);
+            match req.model.effective_format() {
+                ThinkingFormat::EnableThinking => {
+                    body["enable_thinking"] = json!(true);
+                }
+                ThinkingFormat::ChatTemplateKwargs => {
+                    body["chat_template_kwargs"] = json!({"enable_thinking": true});
+                }
+                ThinkingFormat::ThinkingBudget => {
+                    if let Some(budget) = req.model.thinking_budget(&req.thinking) {
+                        body["thinking_budget"] = json!(budget);
+                    }
+                }
+                ThinkingFormat::ThinkingType => {
+                    body["thinking"] = json!({"type": "enabled"});
+                }
+                ThinkingFormat::None => {}
+                ThinkingFormat::OpenaiReasoningObject => {
+                    if let Some(value) = req.model.provider_value(&req.thinking) {
+                        body["reasoning"] = json!({"effort": value});
+                    }
+                }
+                _ => {
+                    if let Some(value) = req.model.provider_value(&req.thinking) {
+                        body["reasoning_effort"] = json!(value);
+                    }
+                }
+            }
         }
         if self.base_url.contains("api.openai.com") {
             body["max_completion_tokens"] = body["max_tokens"].clone();
@@ -134,17 +159,13 @@ impl Provider for OpenAiProvider {
             .header("content-type", "application/json")
             .header("accept", "text/event-stream")
             .json(&body);
-        if let Some(key) = &self.api_key {
-            builder = builder.header("authorization", format!("Bearer {key}"));
-        }
+        builder = apply_auth_headers(builder, &self.auth, "authorization");
         if self.base_url.contains("opencode.ai") {
             builder = builder.header("x-opencode-session", &self.session_id);
         }
-        for (name, env) in &self.headers_env {
-            if let Ok(value) = std::env::var(env) {
-                if !value.is_empty() {
-                    builder = builder.header(name, value);
-                }
+        if !self.model.headers.is_empty() {
+            for (name, value) in &self.model.headers {
+                builder = builder.header(name, value);
             }
         }
         let response = builder.send().await.map_err(map_reqwest_error)?;
@@ -285,6 +306,8 @@ impl Provider for OpenAiProvider {
         Ok(ProviderResponse {
             text,
             thinking,
+            thinking_signature: None,
+            provider_items: Vec::new(),
             tool_calls,
             finish_reason: finish,
             usage,
@@ -324,6 +347,10 @@ fn truncate(s: &str, max: usize) -> String {
     if s.len() <= max {
         s.to_string()
     } else {
-        format!("{}...", &s[..max])
+        let mut end = max;
+        while end > 0 && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}...", &s[..end])
     }
 }

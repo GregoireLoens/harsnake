@@ -1,13 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use crate::config::{Config, ModelConfig};
+use crate::config::{AgentProfile, Config, ModelConfig};
 use crate::error::ProviderErrorKind;
 use crate::events::{AgentEvent, EventDiff, EventSink, ToolStatus};
 use crate::messages::{FinishReason, Message, Role, StopReason, ToolResult};
@@ -16,6 +17,10 @@ use crate::providers::{
     tool_title,
 };
 use crate::skills::SkillRegistry;
+use crate::subagent::{
+    Isolation, MAX_SUBAGENT_DEPTH, MAX_SUBAGENTS_PER_TURN, SpawnRequest, SubagentManager,
+    lifecycle_specs, spawn_spec,
+};
 use crate::tools::{ToolOutcome, ToolRegistry};
 
 pub struct SessionState {
@@ -25,12 +30,14 @@ pub struct SessionState {
     pub summary: Option<String>,
     pub loaded_skills: HashSet<String>,
     pub compactions: usize,
+    pub usage: crate::messages::Usage,
 }
 
 pub struct SessionRuntime {
     pub id: String,
     pub cwd: PathBuf,
     pub state: Mutex<SessionState>,
+    pub subagents: Option<Arc<SubagentManager>>,
 }
 
 impl SessionRuntime {
@@ -45,8 +52,38 @@ impl SessionRuntime {
                 summary: None,
                 loaded_skills: HashSet::new(),
                 compactions: 0,
+                usage: crate::messages::Usage::default(),
             }),
+            subagents: None,
         }
+    }
+
+    pub fn new_with_manager(
+        id: String,
+        cwd: PathBuf,
+        model: String,
+        thinking: String,
+        subagents: Arc<SubagentManager>,
+    ) -> Self {
+        Self {
+            id,
+            cwd,
+            state: Mutex::new(SessionState {
+                model,
+                thinking,
+                messages: Vec::new(),
+                summary: None,
+                loaded_skills: HashSet::new(),
+                compactions: 0,
+                usage: crate::messages::Usage::default(),
+            }),
+            subagents: Some(subagents),
+        }
+    }
+
+    pub fn with_subagents(mut self, subagents: Arc<SubagentManager>) -> Self {
+        self.subagents = Some(subagents);
+        self
     }
 }
 
@@ -57,6 +94,11 @@ pub struct Agent {
     instructions: bool,
     max_turn_requests: usize,
     providers: Mutex<HashMap<String, Arc<dyn Provider>>>,
+    profile: AgentProfile,
+    depth: usize,
+    allow_subagents: bool,
+    subagents: Option<Arc<SubagentManager>>,
+    spawned_this_turn: AtomicUsize,
 }
 
 impl Agent {
@@ -66,6 +108,11 @@ impl Agent {
         tools: Arc<ToolRegistry>,
         instructions: bool,
     ) -> Self {
+        let profile = config
+            .agent_profile("general")
+            .unwrap_or_else(|_| fallback_profile());
+        let subagents =
+            SubagentManager::root(config.clone(), skills.clone(), tools.clone(), instructions);
         Self {
             max_turn_requests: config.max_turn_requests,
             config,
@@ -73,7 +120,56 @@ impl Agent {
             tools,
             instructions,
             providers: Mutex::new(HashMap::new()),
+            profile,
+            depth: 0,
+            allow_subagents: true,
+            subagents: Some(subagents),
+            spawned_this_turn: AtomicUsize::new(0),
         }
+    }
+
+    pub fn new_with_profile(
+        config: Arc<Config>,
+        skills: Arc<SkillRegistry>,
+        tools: Arc<ToolRegistry>,
+        instructions: bool,
+        profile: AgentProfile,
+        depth: usize,
+    ) -> Self {
+        let max_turn_requests = profile
+            .max_turn_requests
+            .unwrap_or(config.max_turn_requests);
+        let allow_subagents = profile.allow_subagents && depth < MAX_SUBAGENT_DEPTH;
+        Self {
+            max_turn_requests,
+            config,
+            skills,
+            tools,
+            instructions,
+            providers: Mutex::new(HashMap::new()),
+            profile,
+            depth,
+            allow_subagents,
+            subagents: None,
+            spawned_this_turn: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn subagents(&self) -> Option<Arc<SubagentManager>> {
+        self.subagents.clone()
+    }
+
+    pub fn with_subagents(mut self, subagents: Arc<SubagentManager>) -> Self {
+        self.subagents = Some(subagents);
+        self
+    }
+
+    pub fn profile(&self) -> &AgentProfile {
+        &self.profile
+    }
+
+    pub fn depth(&self) -> usize {
+        self.depth
     }
 
     pub fn skills(&self) -> &SkillRegistry {
@@ -84,7 +180,7 @@ impl Agent {
         if let Some(p) = self.providers.lock().await.get(&model.id) {
             return Ok(p.clone());
         }
-        let provider = build_provider(&self.config, model)?;
+        let provider = build_provider(&self.config, model).await?;
         self.providers
             .lock()
             .await
@@ -99,7 +195,36 @@ impl Agent {
         forced_skills: Vec<String>,
         sink: &dyn EventSink,
         cancel: CancellationToken,
+        cancel_children: bool,
     ) -> Result<StopReason> {
+        let result = self
+            .run_turn_inner(
+                session.clone(),
+                user_text,
+                forced_skills,
+                sink,
+                cancel,
+                cancel_children,
+            )
+            .await;
+        if result.is_err() {
+            if let Some(subagents) = &session.subagents {
+                subagents.abort();
+            }
+        }
+        result
+    }
+
+    async fn run_turn_inner(
+        &self,
+        session: Arc<SessionRuntime>,
+        user_text: String,
+        forced_skills: Vec<String>,
+        sink: &dyn EventSink,
+        cancel: CancellationToken,
+        cancel_children: bool,
+    ) -> Result<StopReason> {
+        self.spawned_this_turn.store(0, Ordering::SeqCst);
         let (user_text, command_skill) = parse_skill_command(&user_text);
         let mut extra_system = String::new();
         let mut forced = forced_skills;
@@ -154,17 +279,28 @@ impl Agent {
         let mut empty_retry = false;
         loop {
             if cancel.is_cancelled() {
-                sink.emit(AgentEvent::TurnFinished {
-                    stop_reason: StopReason::Cancelled.as_str().into(),
-                });
-                return Ok(StopReason::Cancelled);
+                return Ok(self
+                    .finish_turn(
+                        &session,
+                        sink,
+                        &cancel,
+                        StopReason::Cancelled,
+                        cancel_children,
+                    )
+                    .await);
             }
             if self.max_turn_requests > 0 && request_count >= self.max_turn_requests {
-                sink.emit(AgentEvent::TurnFinished {
-                    stop_reason: StopReason::MaxTurnRequests.as_str().into(),
-                });
-                return Ok(StopReason::MaxTurnRequests);
+                return Ok(self
+                    .finish_turn(
+                        &session,
+                        sink,
+                        &cancel,
+                        StopReason::MaxTurnRequests,
+                        cancel_children,
+                    )
+                    .await);
             }
+            self.emit_subagent_notifications(&session, sink).await;
 
             match self.maybe_compact(&session, sink, &cancel, false).await {
                 Ok(true) => request_count += 1,
@@ -273,12 +409,21 @@ impl Agent {
                     size: model.context_window,
                 });
             }
+            if response.usage.input > 0 || response.usage.output > 0 {
+                sink.emit(AgentEvent::TokenUsage {
+                    input: response.usage.input,
+                    output: response.usage.output,
+                });
+            }
 
             {
                 let mut state = session.state.lock().await;
-                state.messages.push(Message::assistant(
+                state.usage.add(response.usage);
+                state.messages.push(Message::assistant_with_state(
                     response.text.clone(),
                     response.thinking.clone(),
+                    response.thinking_signature.clone(),
+                    response.provider_items.clone(),
                     response.tool_calls.clone(),
                 ));
             }
@@ -294,16 +439,26 @@ impl Agent {
                             ));
                             continue;
                         }
-                        sink.emit(AgentEvent::TurnFinished {
-                            stop_reason: StopReason::MaxTokens.as_str().into(),
-                        });
-                        return Ok(StopReason::MaxTokens);
+                        return Ok(self
+                            .finish_turn(
+                                &session,
+                                sink,
+                                &cancel,
+                                StopReason::MaxTokens,
+                                cancel_children,
+                            )
+                            .await);
                     }
                     FinishReason::Refusal => {
-                        sink.emit(AgentEvent::TurnFinished {
-                            stop_reason: StopReason::Refusal.as_str().into(),
-                        });
-                        return Ok(StopReason::Refusal);
+                        return Ok(self
+                            .finish_turn(
+                                &session,
+                                sink,
+                                &cancel,
+                                StopReason::Refusal,
+                                cancel_children,
+                            )
+                            .await);
                     }
                     FinishReason::Error => {
                         bail!("provider returned an error finish reason");
@@ -321,10 +476,15 @@ impl Agent {
                 if response.text.trim().is_empty() {
                     bail!("provider returned an empty response twice");
                 }
-                sink.emit(AgentEvent::TurnFinished {
-                    stop_reason: StopReason::EndTurn.as_str().into(),
-                });
-                return Ok(StopReason::EndTurn);
+                return Ok(self
+                    .finish_turn(
+                        &session,
+                        sink,
+                        &cancel,
+                        StopReason::EndTurn,
+                        cancel_children,
+                    )
+                    .await);
             }
 
             for call in &response.tool_calls {
@@ -372,10 +532,75 @@ impl Agent {
         }
     }
 
+    async fn finish_turn(
+        &self,
+        session: &Arc<SessionRuntime>,
+        sink: &dyn EventSink,
+        cancel: &CancellationToken,
+        reason: StopReason,
+        cancel_children: bool,
+    ) -> StopReason {
+        if let Some(subagents) = &session.subagents {
+            if cancel_children || cancel.is_cancelled() {
+                subagents.cancel_all().await;
+            } else {
+                subagents.wait_all().await;
+            }
+            self.emit_subagent_notifications(session, sink).await;
+            let usage = subagents.total_usage().await;
+            if usage.input > 0 || usage.output > 0 {
+                sink.emit(AgentEvent::TokenUsage {
+                    input: usage.input,
+                    output: usage.output,
+                });
+            }
+        }
+        sink.emit(AgentEvent::TurnFinished {
+            stop_reason: reason.as_str().into(),
+        });
+        reason
+    }
+
+    async fn emit_subagent_notifications(
+        &self,
+        session: &Arc<SessionRuntime>,
+        sink: &dyn EventSink,
+    ) {
+        let Some(subagents) = &session.subagents else {
+            return;
+        };
+        for notification in subagents.drain_notifications().await {
+            let status = match notification.status.as_str() {
+                "completed" | "end_turn" | "applied" | "no_changes" => ToolStatus::Completed,
+                _ => ToolStatus::Failed,
+            };
+            sink.emit(AgentEvent::ToolUpdate {
+                id: notification.tool_call_id,
+                status,
+                content: Some(notification.content),
+                locations: Vec::new(),
+                diff: None,
+            });
+        }
+    }
+
     fn tool_specs(&self) -> Vec<crate::providers::ToolSpec> {
-        let mut specs = self.tools.specs();
-        if let Some(skill) = self.skills.tool_spec() {
-            specs.push(skill);
+        let mut specs = self
+            .tools
+            .specs()
+            .into_iter()
+            .filter(|spec| self.profile.allows_tool(&spec.name))
+            .collect::<Vec<_>>();
+        if self.profile.allows_tool("skill") {
+            if let Some(skill) = self.skills.tool_spec() {
+                specs.push(skill);
+            }
+        }
+        if self.allow_subagents {
+            if self.depth < MAX_SUBAGENT_DEPTH {
+                specs.push(spawn_spec());
+            }
+            specs.extend(lifecycle_specs());
         }
         specs
     }
@@ -386,6 +611,24 @@ impl Agent {
         call: &crate::messages::ToolCall,
         cancel: &CancellationToken,
     ) -> ToolOutcome {
+        if !self.profile.allows_tool(&call.name) {
+            return tool_error(format!(
+                "tool '{}' is not available to profile '{}'",
+                call.name, self.profile.name
+            ));
+        }
+        if matches!(
+            call.name.as_str(),
+            "spawn_agent"
+                | "agent_status"
+                | "agent_wait"
+                | "agent_cancel"
+                | "agent_send"
+                | "agent_apply"
+                | "agent_list"
+        ) {
+            return self.execute_subagent_tool(session, call, cancel).await;
+        }
         if call.name == "skill" {
             let name = call
                 .arguments
@@ -441,6 +684,164 @@ impl Agent {
             }
         } else {
             self.tools.execute(call, cancel).await
+        }
+    }
+
+    async fn execute_subagent_tool(
+        &self,
+        session: &Arc<SessionRuntime>,
+        call: &crate::messages::ToolCall,
+        cancel: &CancellationToken,
+    ) -> ToolOutcome {
+        let Some(manager) = &session.subagents else {
+            return tool_error("subagents are not available in this session");
+        };
+        let result = match call.name.as_str() {
+            "spawn_agent" => {
+                if !self.allow_subagents || self.depth >= MAX_SUBAGENT_DEPTH {
+                    return tool_error("this agent is not allowed to spawn subagents");
+                }
+                let count = self.spawned_this_turn.fetch_add(1, Ordering::SeqCst) + 1;
+                if count > MAX_SUBAGENTS_PER_TURN {
+                    return tool_error(format!(
+                        "maximum {MAX_SUBAGENTS_PER_TURN} subagents per turn reached"
+                    ));
+                }
+                let args = &call.arguments;
+                let prompt = args
+                    .get("prompt")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                if prompt.trim().is_empty() {
+                    return tool_error("spawn_agent requires a non-empty prompt");
+                }
+                let description = args
+                    .get("description")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("subagent");
+                let profile = args
+                    .get("agent")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("general");
+                let isolation = match Isolation::parse(
+                    args.get("isolation").and_then(serde_json::Value::as_str),
+                ) {
+                    Ok(isolation) => isolation,
+                    Err(error) => return tool_error(format!("{error:#}")),
+                };
+                let request = SpawnRequest {
+                    description: description.to_string(),
+                    prompt: prompt.to_string(),
+                    profile: profile.to_string(),
+                    model: args
+                        .get("model")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string),
+                    thinking: args
+                        .get("thinking")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string),
+                    isolation,
+                    background: args
+                        .get("background")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
+                    apply: args
+                        .get("apply")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
+                    context_files: args
+                        .get("context_files")
+                        .and_then(serde_json::Value::as_array)
+                        .map(|values| {
+                            values
+                                .iter()
+                                .filter_map(serde_json::Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                };
+                let parent_tool_call_id = if request.background {
+                    call.id.clone()
+                } else {
+                    String::new()
+                };
+                match manager
+                    .spawn_with_parent(request, cancel, parent_tool_call_id)
+                    .await
+                {
+                    Ok(outcome) => Ok(outcome.to_tool_content()),
+                    Err(error) => Err(format!("{error:#}")),
+                }
+            }
+            "agent_status" => {
+                let id = string_arg(&call.arguments, "id");
+                manager
+                    .status(id)
+                    .await
+                    .map(|value| value.to_string())
+                    .map_err(|error| format!("{error:#}"))
+            }
+            "agent_wait" => {
+                let id = string_arg(&call.arguments, "id");
+                let timeout = call
+                    .arguments
+                    .get("timeout_ms")
+                    .and_then(serde_json::Value::as_u64)
+                    .map(Duration::from_millis);
+                manager
+                    .wait(id, timeout)
+                    .await
+                    .map(|outcome| outcome.to_tool_content())
+                    .map_err(|error| format!("{error:#}"))
+            }
+            "agent_cancel" => {
+                let id = string_arg(&call.arguments, "id");
+                manager
+                    .cancel(id)
+                    .await
+                    .map(|value| value.to_string())
+                    .map_err(|error| format!("{error:#}"))
+            }
+            "agent_send" => {
+                let id = string_arg(&call.arguments, "id");
+                let prompt = string_arg(&call.arguments, "prompt");
+                manager
+                    .send(id, prompt)
+                    .await
+                    .map(|value| value.to_string())
+                    .map_err(|error| format!("{error:#}"))
+            }
+            "agent_apply" => {
+                let id = string_arg(&call.arguments, "id");
+                let cleanup = call
+                    .arguments
+                    .get("cleanup")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(true);
+                let check_only = call
+                    .arguments
+                    .get("check_only")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                manager
+                    .apply(id, cleanup, check_only)
+                    .await
+                    .map(|value| value.to_string())
+                    .map_err(|error| format!("{error:#}"))
+            }
+            "agent_list" => Ok(manager.list().await.to_string()),
+            _ => Err(format!("unknown subagent tool '{}'", call.name)),
+        };
+        match result {
+            Ok(content) => ToolOutcome {
+                content,
+                is_error: false,
+                locations: Vec::new(),
+                diff: None,
+            },
+            Err(error) => tool_error(format!("{error:#}")),
         }
     }
 
@@ -549,7 +950,7 @@ impl Agent {
                 state.compactions,
             )
         };
-        let (reserve, keep) = config.for_model(&model.id);
+        let (reserve, keep) = config.fit_for_context(&model.id, model.context_window);
         let used = estimate_messages(&messages)
             + summary.as_ref().map(|s| s.len() as u64 / 4).unwrap_or(0);
         if !force && used <= model.context_window.saturating_sub(reserve) {
@@ -587,7 +988,7 @@ impl Agent {
                 Message::user(transcript),
             ],
             tools: Vec::new(),
-            thinking: "off".into(),
+            thinking: self.config.compaction.thinking.clone(),
             max_output_tokens: model.max_output_tokens.min(4096),
             purpose: RequestPurpose::Compaction,
         };
@@ -622,6 +1023,35 @@ impl Agent {
         });
         Ok(true)
     }
+}
+
+fn fallback_profile() -> AgentProfile {
+    AgentProfile {
+        name: "general".into(),
+        description: "General implementation worker".into(),
+        tools: None,
+        model: None,
+        thinking: None,
+        max_turn_requests: None,
+        max_duration_secs: 900,
+        allow_subagents: true,
+        read_only: false,
+    }
+}
+
+fn tool_error(message: impl Into<String>) -> ToolOutcome {
+    ToolOutcome {
+        content: message.into(),
+        is_error: true,
+        locations: Vec::new(),
+        diff: None,
+    }
+}
+
+fn string_arg<'a>(args: &'a serde_json::Value, name: &str) -> &'a str {
+    args.get(name)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
 }
 
 fn parse_skill_command(text: &str) -> (String, Option<(String, String)>) {

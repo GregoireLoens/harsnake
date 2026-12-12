@@ -51,6 +51,9 @@ fn session_new_config_options_and_set() {
     let options = response["result"]["configOptions"].as_array().unwrap();
     assert!(options.iter().any(|o| o["id"] == "model"));
     assert!(options.iter().any(|o| o["id"] == "thought_level"));
+    let model = options.iter().find(|o| o["id"] == "model").unwrap();
+    assert_eq!(model["options"][0]["value"], "mock/mock");
+    assert_eq!(model["options"][0]["_meta"]["provider"], "mock");
 
     client.send(serde_json::json!({
         "jsonrpc": "2.0", "id": 3, "method": "session/set_config_option",
@@ -60,6 +63,88 @@ fn session_new_config_options_and_set() {
     let options = response["result"]["configOptions"].as_array().unwrap();
     let thinking = options.iter().find(|o| o["id"] == "thought_level").unwrap();
     assert_eq!(thinking["currentValue"], "high");
+    client.kill();
+}
+
+#[test]
+fn model_change_recomputes_thought_levels() {
+    let tmp = TempDir::new().unwrap();
+    let config = write_config(tmp.path(), 128000, 8192, 8192);
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(
+        r#"
+[[models]]
+id = "mock-basic"
+provider = "mock"
+model = "mock-basic"
+context_window = 128000
+max_output_tokens = 2048
+thinking = ["off","low"]
+default_thinking = "off"
+"#,
+    );
+    std::fs::write(&config, text).unwrap();
+    let scenario = scenario_text(tmp.path(), "ok");
+    let mut client = AcpClient::spawn(tmp.path(), &config, &scenario);
+    client.initialize(false);
+    let response = client.new_session(2, tmp.path());
+    let session = response["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    client.send(serde_json::json!({
+        "jsonrpc": "2.0", "id": 3, "method": "session/set_config_option",
+        "params": {"sessionId": session, "configId": "model", "value": "mock/mock-basic"}
+    }));
+    let response = client.recv();
+    let options = response["result"]["configOptions"].as_array().unwrap();
+    let model = options.iter().find(|o| o["id"] == "model").unwrap();
+    assert_eq!(model["currentValue"], "mock/mock-basic");
+    let thinking = options.iter().find(|o| o["id"] == "thought_level").unwrap();
+    let values = thinking["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|option| option["value"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(values, ["off", "low"]);
+    client.kill();
+}
+
+#[test]
+fn subagent_appears_as_tool_call() {
+    let tmp = TempDir::new().unwrap();
+    let config = write_config(tmp.path(), 128000, 8192, 8192);
+    let scenario = write_scenario(
+        tmp.path(),
+        r#"{"steps":[
+            {"prompt_contains":"delegate","emit":{"tool_calls":[{"id":"s1","name":"spawn_agent","arguments":{"description":"look","prompt":"investigate","agent":"explore"}}]}},
+            {"prompt_contains":"investigate","emit":{"text":"child findings","stop_reason":"end_turn"}},
+            {"prompt_contains":"delegate","emit":{"text":"parent done","stop_reason":"end_turn"}}
+        ]}"#,
+    );
+    let mut client = AcpClient::spawn(tmp.path(), &config, &scenario);
+    client.initialize(false);
+    let response = client.new_session(2, tmp.path());
+    let session = response["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    client.prompt(3, &session, "delegate");
+    let (response, updates) = client.wait_response(3);
+    assert_eq!(response["result"]["stopReason"], "end_turn");
+    assert!(updates.iter().any(|update| {
+        let update = &update["params"]["update"];
+        update["sessionUpdate"] == "tool_call"
+            && update["name"] == "spawn_agent"
+            && update["title"] == "Subagent: look"
+    }));
+    assert!(updates.iter().any(|update| {
+        let update = &update["params"]["update"];
+        update["sessionUpdate"] == "tool_call_update"
+            && update["toolCallId"] == "s1"
+            && update["status"] == "completed"
+    }));
     client.kill();
 }
 
@@ -254,5 +339,37 @@ fn cancel_turn() {
             }));
         }
     }
+    client.kill();
+}
+
+#[test]
+fn large_catalog_has_no_artificial_cap() {
+    let tmp = TempDir::new().unwrap();
+    let config = write_config(tmp.path(), 128000, 8192, 8192);
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    for index in 0..1000 {
+        text.push_str(&format!(
+            r#"
+[[models]]
+id = "mock/model-{index}"
+provider = "mock"
+model = "model-{index}"
+context_window = 128000
+max_output_tokens = 2048
+thinking = ["off"]
+"#
+        ));
+    }
+    std::fs::write(&config, text).unwrap();
+    let scenario = scenario_text(tmp.path(), "ok");
+    let mut client = AcpClient::spawn(tmp.path(), &config, &scenario);
+    client.initialize(false);
+    let response = client.new_session(2, tmp.path());
+    let options = response["result"]["configOptions"].as_array().unwrap();
+    let model = options
+        .iter()
+        .find(|option| option["id"] == "model")
+        .unwrap();
+    assert_eq!(model["options"].as_array().unwrap().len(), 1001);
     client.kill();
 }

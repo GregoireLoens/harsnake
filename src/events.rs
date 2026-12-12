@@ -65,6 +65,10 @@ pub enum AgentEvent {
         used: u64,
         size: u64,
     },
+    TokenUsage {
+        input: u64,
+        output: u64,
+    },
     CompactionStarted {
         reason: String,
         tokens_before: u64,

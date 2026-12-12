@@ -7,30 +7,28 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Provider, ProviderRequest, ProviderResponse, ToolSpec, anthropic_endpoint, take_sse_event,
+    Provider, ProviderRequest, ProviderResponse, ToolSpec, anthropic_endpoint, apply_auth_headers,
+    take_sse_event,
 };
-use crate::config::ModelConfig;
+use crate::auth::ResolvedAuth;
+use crate::config::{ModelConfig, ThinkingFormat};
 use crate::error::{ProviderError, ProviderErrorKind};
 use crate::events::{AgentEvent, EventSink};
 use crate::messages::{FinishReason, Message, Role, ToolCall, Usage};
 
 pub struct AnthropicProvider {
     base_url: String,
-    api_key: Option<String>,
-    headers_env: BTreeMap<String, String>,
+    auth: ResolvedAuth,
+    model: ModelConfig,
     client: Client,
 }
 
 impl AnthropicProvider {
-    pub fn new(
-        base_url: String,
-        api_key: Option<String>,
-        headers_env: BTreeMap<String, String>,
-    ) -> Self {
+    pub fn new(base_url: String, auth: ResolvedAuth, model: ModelConfig) -> Self {
         Self {
             base_url,
-            api_key,
-            headers_env,
+            auth,
+            model,
             client: Client::new(),
         }
     }
@@ -44,14 +42,9 @@ impl AnthropicProvider {
             .collect::<Vec<_>>()
             .join("\n\n");
         let messages = anthropic_messages(&req.messages);
-        let budget = thinking_budget(&req.model, &req.thinking);
-        let mut max_tokens = req.max_output_tokens;
-        if let Some(budget) = budget {
-            max_tokens = max_tokens.max(budget + 1024);
-        }
         let mut body = json!({
             "model": req.model.model,
-            "max_tokens": max_tokens,
+            "max_tokens": req.max_output_tokens,
             "messages": messages,
             "stream": true,
         });
@@ -61,20 +54,27 @@ impl AnthropicProvider {
         if req.purpose == super::RequestPurpose::Chat && !req.tools.is_empty() {
             body["tools"] = Value::Array(req.tools.iter().map(tool_to_anthropic).collect());
         }
-        if let Some(budget) = budget {
-            body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
+        if req.thinking != "off" {
+            match req.model.effective_format() {
+                ThinkingFormat::AnthropicAdaptive => {
+                    body["thinking"] = json!({"type": "adaptive"});
+                    if let Some(effort) = req.model.provider_value(&req.thinking) {
+                        body["output_config"] = json!({"effort": effort});
+                    }
+                }
+                ThinkingFormat::AnthropicBudget => {
+                    if let Some(budget) = req.model.thinking_budget(&req.thinking) {
+                        body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
+                    }
+                }
+                _ => {
+                    if let Some(budget) = req.model.thinking_budget(&req.thinking) {
+                        body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
+                    }
+                }
+            }
         }
         body
-    }
-}
-
-fn thinking_budget(model: &ModelConfig, level: &str) -> Option<u64> {
-    match level {
-        "off" => None,
-        "low" => Some(*model.thinking_budgets.get("low").unwrap_or(&2048)),
-        "medium" => Some(*model.thinking_budgets.get("medium").unwrap_or(&8192)),
-        "high" => Some(*model.thinking_budgets.get("high").unwrap_or(&16384)),
-        _ => None,
     }
 }
 
@@ -109,6 +109,15 @@ fn anthropic_messages(messages: &[Message]) -> Vec<Value> {
                     Role::User => out.push(json!({"role": "user", "content": message.text})),
                     Role::Assistant => {
                         let mut content = Vec::new();
+                        if !message.thinking.is_empty() {
+                            if let Some(signature) = &message.thinking_signature {
+                                content.push(json!({
+                                    "type": "thinking",
+                                    "thinking": message.thinking,
+                                    "signature": signature,
+                                }));
+                            }
+                        }
                         if !message.text.is_empty() {
                             content.push(json!({"type": "text", "text": message.text}));
                         }
@@ -159,15 +168,9 @@ impl Provider for AnthropicProvider {
             .header("accept", "text/event-stream")
             .header("anthropic-version", "2023-06-01")
             .json(&body);
-        if let Some(key) = &self.api_key {
-            builder = builder.header("x-api-key", key);
-        }
-        for (name, env) in &self.headers_env {
-            if let Ok(value) = std::env::var(env) {
-                if !value.is_empty() {
-                    builder = builder.header(name, value);
-                }
-            }
+        builder = apply_auth_headers(builder, &self.auth, "x-api-key");
+        for (name, value) in &self.model.headers {
+            builder = builder.header(name, value);
         }
         let response = builder.send().await.map_err(map_reqwest_error)?;
         let status = response.status();
@@ -180,6 +183,8 @@ impl Provider for AnthropicProvider {
         let mut buffer = String::new();
         let mut text = String::new();
         let mut thinking = String::new();
+        let mut signature = None;
+        let mut provider_items = Vec::new();
         let mut usage = Usage::default();
         let mut finish = FinishReason::Stop;
         let mut calls: BTreeMap<usize, Acc> = BTreeMap::new();
@@ -214,13 +219,18 @@ impl Provider for AnthropicProvider {
                         let index =
                             value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                         let block = value.get("content_block").cloned().unwrap_or_default();
-                        if block.get("type").and_then(Value::as_str) == Some("tool_use") {
-                            let acc = calls.entry(index).or_default();
-                            acc.id = block.get("id").and_then(Value::as_str).map(str::to_string);
-                            acc.name = block
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .map(str::to_string);
+                        match block.get("type").and_then(Value::as_str).unwrap_or("") {
+                            "tool_use" => {
+                                let acc = calls.entry(index).or_default();
+                                acc.id =
+                                    block.get("id").and_then(Value::as_str).map(str::to_string);
+                                acc.name = block
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string);
+                            }
+                            "redacted_thinking" => provider_items.push(block),
+                            _ => {}
                         }
                     }
                     "content_block_delta" => {
@@ -244,6 +254,12 @@ impl Provider for AnthropicProvider {
                                         text: piece.to_string(),
                                         message_id: message_id.clone(),
                                     });
+                                }
+                            }
+                            "signature_delta" => {
+                                if let Some(piece) = delta.get("signature").and_then(Value::as_str)
+                                {
+                                    signature.get_or_insert_with(String::new).push_str(piece);
                                 }
                             }
                             "input_json_delta" => {
@@ -310,6 +326,8 @@ impl Provider for AnthropicProvider {
         Ok(ProviderResponse {
             text,
             thinking,
+            thinking_signature: signature,
+            provider_items,
             tool_calls,
             finish_reason: finish,
             usage,

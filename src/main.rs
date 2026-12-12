@@ -1,7 +1,7 @@
 #![allow(clippy::collapsible_if)]
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -12,11 +12,14 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use harsnake::agent::{Agent, SessionRuntime};
-use harsnake::config::Config;
+use harsnake::auth;
+use harsnake::catalog;
+use harsnake::config::{ApiKind, Config, ModelSource};
 use harsnake::events::{AgentEvent, EventSink};
 use harsnake::mcp::McpManager;
 use harsnake::messages::StopReason;
 use harsnake::skills::SkillRegistry;
+use harsnake::subagent::SubagentManager;
 use harsnake::tools::ToolRegistry;
 
 #[derive(Parser)]
@@ -41,6 +44,10 @@ enum Command {
         #[arg(long)]
         thinking: Option<String>,
         #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        api_key: Option<String>,
+        #[arg(long)]
         cwd: Option<PathBuf>,
         #[arg(long, default_value_t = 0)]
         max_turn_requests: usize,
@@ -54,13 +61,39 @@ enum Command {
         no_instructions: bool,
         #[arg(long)]
         no_skills: bool,
+        #[arg(long)]
+        cancel_children: bool,
         #[arg(long = "skill")]
         skills: Vec<String>,
     },
-    /// List configured models.
+    /// List and discover models.
     Models {
         #[arg(long)]
+        provider: Option<String>,
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
         json: bool,
+    },
+    /// Manage provider connections.
+    Providers {
+        #[command(subcommand)]
+        action: ProviderAction,
+    },
+    /// Manage stored credentials.
+    Auth {
+        #[command(subcommand)]
+        action: AuthAction,
+    },
+    /// List agent profiles.
+    Agents {
+        #[command(subcommand)]
+        action: AgentAction,
+    },
+    /// Inspect or migrate configuration.
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
     },
     /// List discovered Agent Skills.
     Skills {
@@ -84,11 +117,113 @@ enum Command {
     Acp,
 }
 
+#[derive(Subcommand)]
+enum ProviderAction {
+    /// List built-in and configured providers.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add a provider to the user or project configuration.
+    Add {
+        id: String,
+        #[arg(long)]
+        api: Option<String>,
+        #[arg(long)]
+        base_url: Option<String>,
+        #[arg(long)]
+        auth: Option<String>,
+        #[arg(long)]
+        api_key_env: Option<String>,
+        #[arg(long)]
+        models_url: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        force: bool,
+    },
+    /// Remove a provider from the configuration.
+    Remove {
+        id: String,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum AuthAction {
+    /// Store an API key or run an OAuth flow.
+    Login {
+        provider: String,
+        #[arg(long, default_value = "api-key")]
+        mode: String,
+        #[arg(long)]
+        api_key: Option<String>,
+    },
+    /// Show stored credential status without revealing secrets.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a stored credential.
+    Logout { provider: String },
+}
+
+#[derive(Subcommand)]
+enum AgentAction {
+    /// List built-in and configured agent profiles.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigAction {
+    /// Migrate a 1.x configuration to the 1.3 provider format.
+    Migrate {
+        #[arg(long, default_value_t = 3)]
+        to: u32,
+    },
+}
+
 fn main() {
     let cli = Cli::parse();
     init_logging();
     let code = match cli.command {
-        Command::Models { json } => match models_command(json) {
+        Command::Models {
+            provider,
+            refresh,
+            json,
+        } => match block_on(models_command(provider, refresh, json)) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("harsnake: {e:#}");
+                3
+            }
+        },
+        Command::Providers { action } => match providers_command(action) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("harsnake: {e:#}");
+                3
+            }
+        },
+        Command::Auth { action } => match auth_command(action) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("harsnake: {e:#}");
+                3
+            }
+        },
+        Command::Agents { action } => match agents_command(action) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("harsnake: {e:#}");
+                3
+            }
+        },
+        Command::Config { action } => match config_command(action) {
             Ok(()) => 0,
             Err(e) => {
                 eprintln!("harsnake: {e:#}");
@@ -109,10 +244,7 @@ fn main() {
             rollback,
             force,
         } => {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
+            let runtime = match runtime() {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("harsnake: cannot start runtime: {e}");
@@ -134,10 +266,7 @@ fn main() {
             }
         }
         Command::Acp => {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
+            let runtime = match runtime() {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("harsnake: cannot start runtime: {e}");
@@ -162,6 +291,8 @@ fn main() {
             prompt,
             model,
             thinking,
+            agent,
+            api_key,
             cwd,
             max_turn_requests,
             timeout,
@@ -169,22 +300,22 @@ fn main() {
             quiet,
             no_instructions,
             no_skills,
+            cancel_children,
             skills,
         } => {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
+            let runtime = match runtime() {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("harsnake: cannot start runtime: {e}");
                     std::process::exit(1);
                 }
             };
-            match runtime.block_on(run_command(
+            match runtime.block_on(run_command(RunOptions {
                 prompt,
                 model,
                 thinking,
+                agent,
+                api_key,
                 cwd,
                 max_turn_requests,
                 timeout,
@@ -192,8 +323,9 @@ fn main() {
                 quiet,
                 no_instructions,
                 no_skills,
-                skills,
-            )) {
+                cancel_children,
+                forced_skills: skills,
+            })) {
                 Ok(code) => code,
                 Err(e) => {
                     eprintln!("harsnake: {e:#}");
@@ -205,6 +337,19 @@ fn main() {
     std::process::exit(code);
 }
 
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(Into::into)
+}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    runtime()
+        .expect("cannot start tokio runtime")
+        .block_on(future)
+}
+
 fn init_logging() {
     let filter = std::env::var("HARSNAKE_LOG").unwrap_or_else(|_| "warn".into());
     let _ = tracing_subscriber::fmt()
@@ -213,37 +358,492 @@ fn init_logging() {
         .try_init();
 }
 
-fn models_command(json_output: bool) -> Result<()> {
+async fn models_command(provider: Option<String>, refresh: bool, json_output: bool) -> Result<()> {
     let cwd = std::env::current_dir()?;
-    let config = Config::load(&cwd)?;
+    let mut config = Config::load(&cwd)?;
+    if refresh {
+        let targets = match &provider {
+            Some(id) => {
+                let Some((id, cfg)) = config.provider_for(id) else {
+                    bail!("unknown provider '{id}'");
+                };
+                vec![(id.clone(), cfg.clone())]
+            }
+            None => config
+                .providers
+                .iter()
+                .filter(|(_, cfg)| cfg.enabled && cfg.models != ModelSource::Explicit)
+                .map(|(id, cfg)| (id.clone(), cfg.clone()))
+                .collect(),
+        };
+        if targets.is_empty() {
+            bail!("no provider supports model discovery");
+        }
+        let mut failures = Vec::new();
+        for (id, cfg) in &targets {
+            match catalog::refresh_provider(id, cfg).await {
+                Ok(count) => eprintln!("refreshed {id}: {count} models"),
+                Err(error) => {
+                    failures.push(format!("{id}: {error:#}"));
+                    eprintln!("harsnake: cannot refresh {id}: {error:#}");
+                }
+            }
+        }
+        if !failures.is_empty() {
+            bail!("model refresh failed for {} provider(s)", failures.len());
+        }
+        config = Config::load(&cwd)?;
+    }
+    let models = config
+        .models
+        .iter()
+        .filter(|model| {
+            provider
+                .as_ref()
+                .map(|id| &model.provider == id)
+                .unwrap_or(true)
+        })
+        .collect::<Vec<_>>();
     if json_output {
+        let mut values = Vec::new();
+        for model in models {
+            let resolved = auth::resolve(
+                config.provider(model).expect("validated provider"),
+                &model.provider,
+            )
+            .await;
+            let (available, auth_status) = match resolved {
+                Ok(auth) => (true, auth.redacted_summary()),
+                Err(error) => (
+                    false,
+                    json!({"available": false, "reason": format!("{error:#}")}),
+                ),
+            };
+            values.push(json!({
+                "id": model.id,
+                "provider": model.provider,
+                "api": config.provider(model).map(|p| p.effective_api().as_str()).unwrap_or(""),
+                "model": model.model,
+                "name": model.display_name(),
+                "display_name": model.display_name(),
+                "context_window": model.context_window,
+                "max_output_tokens": model.max_output_tokens,
+                "type": if model.input.as_ref().map(|i| i.iter().any(|v| v == "image")).unwrap_or(false) { "multimodal" } else { "text" },
+                "reasoning": model.reasoning,
+                "input": model.input,
+                "cost": model.cost,
+                "thinking": {
+                    "levels": model.thinking.levels,
+                    "default": model.effective_default_thinking(&config.default_thinking),
+                    "provider_values": model.thinking.provider_values,
+                    "visible": model.thinking.visible,
+                    "always_thinking": model.thinking.always_thinking,
+                    "format": model.effective_format()
+                },
+                "default_thinking": model.effective_default_thinking(&config.default_thinking),
+                "available": available,
+                "auth": auth_status,
+                "source": match model.source {
+                    ModelSource::Dynamic => "discovered",
+                    ModelSource::Builtin => "builtin",
+                    ModelSource::Explicit => "explicit",
+                }
+            }));
+        }
         let value = json!({
             "default_model": config.default_model,
-            "models": config.models.iter().map(|m| json!({
-                "id": m.id,
-                "provider": m.provider,
-                "model": m.model,
-                "display_name": m.display_name(),
-                "context_window": m.context_window,
-                "max_output_tokens": m.max_output_tokens,
-                "thinking": m.thinking,
-                "default_thinking": m.effective_default_thinking(&config.default_thinking),
-            })).collect::<Vec<_>>()
+            "default_provider": config.default_provider,
+            "models": values
         });
         println!("{}", serde_json::to_string_pretty(&value)?);
     } else {
-        println!(
-            "{:<20} {:<12} {:<28} {:<10} THINKING",
-            "ID", "PROVIDER", "MODEL", "CONTEXT"
-        );
-        for m in &config.models {
+        let mut current = "";
+        for model in models {
+            if current != model.provider {
+                if !current.is_empty() {
+                    println!();
+                }
+                current = &model.provider;
+                let name = config
+                    .providers
+                    .get(current)
+                    .map(|provider| provider.display_name())
+                    .unwrap_or("");
+                println!("{current}  {name}");
+            }
             println!(
-                "{:<20} {:<12} {:<28} {:<10} {}",
-                m.id,
-                m.provider,
-                m.model,
-                format_tokens(m.context_window),
-                m.thinking.join(",")
+                "  {:<40} {:<10} thinking: {}",
+                model.id,
+                format_tokens(model.context_window),
+                model.thinking.levels.join(",")
+            );
+        }
+    }
+    Ok(())
+}
+
+fn providers_command(action: ProviderAction) -> Result<()> {
+    let cwd = std::env::current_dir()?;
+    match action {
+        ProviderAction::List { json } => {
+            let config = Config::load(&cwd).ok();
+            let mut providers = Vec::new();
+            let mut configured_ids = Vec::new();
+            for builtin in catalog::provider_catalog() {
+                configured_ids.push(builtin.id.to_string());
+                let configured = config
+                    .as_ref()
+                    .and_then(|config| config.providers.get(builtin.id));
+                providers.push(json!({
+                    "id": builtin.id,
+                    "name": configured.and_then(|p| p.name.as_deref()).unwrap_or(builtin.name),
+                    "api": configured.map(|p| p.effective_api().as_str()).unwrap_or(builtin.api.as_str()),
+                    "base_url": configured.map(|p| p.base_url.clone()).unwrap_or_else(|| builtin.base_url.to_string()),
+                    "auth": configured.map(|p| p.effective_auth().as_str()).unwrap_or("api_key"),
+                    "configured": configured.is_some(),
+                    "enabled": configured.map(|p| p.enabled).unwrap_or(false),
+                    "models": config.as_ref().map(|config| config.models_for_provider(builtin.id).len()).unwrap_or(0)
+                }));
+            }
+            if let Some(config) = &config {
+                for (id, configured) in &config.providers {
+                    if configured_ids.contains(id) {
+                        continue;
+                    }
+                    providers.push(json!({
+                        "id": id,
+                        "name": if configured.display_name().is_empty() { id.as_str() } else { configured.display_name() },
+                        "api": configured.effective_api().as_str(),
+                        "base_url": configured.base_url,
+                        "auth": configured.effective_auth().as_str(),
+                        "configured": true,
+                        "enabled": configured.enabled,
+                        "models": config.models_for_provider(id).len()
+                    }));
+                }
+            }
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({"providers": providers}))?
+                );
+            } else {
+                println!(
+                    "{:<14} {:<28} {:<12} {:<10} {:<10} MODELS",
+                    "ID", "NAME", "API", "AUTH", "CONFIGURED"
+                );
+                for provider in providers {
+                    println!(
+                        "{:<14} {:<28} {:<12} {:<10} {:<10} {}",
+                        provider["id"].as_str().unwrap_or(""),
+                        provider["name"].as_str().unwrap_or(""),
+                        provider["api"].as_str().unwrap_or(""),
+                        provider["auth"].as_str().unwrap_or(""),
+                        if provider["configured"].as_bool().unwrap_or(false) {
+                            "yes"
+                        } else {
+                            "no"
+                        },
+                        provider["models"].as_u64().unwrap_or(0)
+                    );
+                }
+            }
+        }
+        ProviderAction::Add {
+            id,
+            api,
+            base_url,
+            auth,
+            api_key_env,
+            models_url,
+            name,
+            force,
+        } => {
+            let builtin = catalog::builtin_provider(&id);
+            let api = api
+                .map(|value| parse_api(&value))
+                .transpose()?
+                .or_else(|| builtin.as_ref().map(|p| p.api))
+                .unwrap_or(ApiKind::OpenaiCompletions);
+            let base_url = base_url
+                .or_else(|| builtin.as_ref().map(|p| p.base_url.to_string()))
+                .unwrap_or_default();
+            if base_url.is_empty() {
+                bail!("provider '{id}' needs --base-url");
+            }
+            let auth = auth.unwrap_or_else(|| {
+                if id == "local" {
+                    "none".into()
+                } else {
+                    "api_key".into()
+                }
+            });
+            let path = config_target(&cwd);
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            if !force {
+                if let Ok(value) = toml::from_str::<toml::Value>(&text) {
+                    if value.get("providers").and_then(|p| p.get(&id)).is_some() {
+                        bail!("provider '{id}' already exists in {}", path.display());
+                    }
+                }
+            }
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut block = String::new();
+            block.push_str(&format!("\n[providers.{id}]\n"));
+            block.push_str(&format!("api = {:?}\n", api.as_str()));
+            block.push_str(&format!("base_url = {:?}\n", base_url));
+            block.push_str(&format!("auth = {:?}\n", auth));
+            if let Some(name) = name.or_else(|| builtin.as_ref().map(|p| p.name.to_string())) {
+                block.push_str(&format!("name = {:?}\n", name));
+            }
+            if let Some(env) =
+                api_key_env.or_else(|| builtin.as_ref().and_then(|p| p.api_key_env.clone()))
+            {
+                block.push_str(&format!("api_key_env = {:?}\n", env));
+            }
+            if let Some(url) =
+                models_url.or_else(|| builtin.as_ref().and_then(|p| p.models_url.clone()))
+            {
+                block.push_str(&format!("models_url = {:?}\n", url));
+            }
+            block.push_str("models = \"dynamic\"\n");
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)?;
+            use std::io::Write;
+            file.write_all(block.as_bytes())?;
+            println!("Added provider '{id}' to {}", path.display());
+            println!("Configure credentials with: harsnake auth login {id} --mode {auth}");
+        }
+        ProviderAction::Remove { id, yes } => {
+            let path = config_target(&cwd);
+            if !yes {
+                use std::io::IsTerminal;
+                if std::io::stdin().is_terminal() {
+                    eprintln!("Remove provider '{id}' and its stored credential? [y/N]");
+                    let mut answer = String::new();
+                    std::io::stdin().read_line(&mut answer)?;
+                    if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+                        println!("Cancelled");
+                        return Ok(());
+                    }
+                } else {
+                    bail!("refusing to remove provider '{id}' without --yes");
+                }
+            }
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            let mut value: toml::Value =
+                toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+            let removed = value
+                .get_mut("providers")
+                .and_then(|providers| providers.as_table_mut())
+                .and_then(|providers| providers.remove(&id))
+                .is_some();
+            if !removed {
+                bail!("provider '{id}' is not in {}", path.display());
+            }
+            atomic_write(&path, toml::to_string_pretty(&value)?.as_bytes())?;
+            let _ = auth::logout(&id);
+            println!("Removed provider '{id}' from {}", path.display());
+        }
+    }
+    Ok(())
+}
+
+fn auth_command(action: AuthAction) -> Result<()> {
+    let cwd = std::env::current_dir()?;
+    match action {
+        AuthAction::Login {
+            provider,
+            mode,
+            api_key,
+        } => match mode.as_str() {
+            "api-key" | "api_key" => {
+                let key = match api_key {
+                    Some(key) => key,
+                    None => {
+                        eprintln!("Paste the API key for '{provider}' and press Enter:");
+                        let mut line = String::new();
+                        std::io::stdin().read_line(&mut line)?;
+                        line.trim().to_string()
+                    }
+                };
+                auth::set_api_key(&provider, &key)?;
+                println!("Stored API key for '{provider}' in {}", auth_path_display());
+            }
+            "oauth" => {
+                let config = Config::load(&cwd)?;
+                let Some((id, provider_cfg)) = config.provider_for(&provider) else {
+                    bail!("unknown provider '{provider}'");
+                };
+                let oauth = provider_cfg
+                    .oauth
+                    .as_ref()
+                    .with_context(|| format!("provider '{provider}' has no OAuth configuration"))?;
+                let stored = block_on(auth::login_oauth(id, oauth))?;
+                println!(
+                    "Authenticated '{provider}' with OAuth{}",
+                    stored
+                        .account
+                        .map(|account| format!(" as {account}"))
+                        .unwrap_or_default()
+                );
+            }
+            other => bail!("unknown auth mode '{other}'; use api-key or oauth"),
+        },
+        AuthAction::Status { json } => {
+            let stored = auth::status()?;
+            let config = Config::load(&cwd).ok();
+            let mut configured = Vec::new();
+            if let Some(config) = &config {
+                for (id, provider_cfg) in &config.providers {
+                    let resolved = auth::resolve_sync(provider_cfg, id);
+                    configured.push(match resolved {
+                        Ok(value) => json!({
+                            "provider": id,
+                            "configured": true,
+                            "available": true,
+                            "auth": value.redacted_summary()
+                        }),
+                        Err(error) => json!({
+                            "provider": id,
+                            "configured": true,
+                            "available": false,
+                            "reason": format!("{error:#}")
+                        }),
+                    });
+                }
+            }
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "auth_file": stored["auth_file"],
+                        "stored": stored["providers"],
+                        "providers": configured
+                    }))?
+                );
+            } else {
+                println!("Auth file: {}", auth_path_display());
+                for provider in &configured {
+                    println!(
+                        "{:<16} {:<10} {}",
+                        provider["provider"].as_str().unwrap_or(""),
+                        if provider["available"].as_bool().unwrap_or(false) {
+                            "ready"
+                        } else {
+                            "missing"
+                        },
+                        provider["reason"].as_str().unwrap_or("")
+                    );
+                }
+            }
+        }
+        AuthAction::Logout { provider } => {
+            if auth::logout(&provider)? {
+                println!("Removed stored credential for '{provider}'");
+            } else {
+                println!("No stored credential for '{provider}'");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn agents_command(action: AgentAction) -> Result<()> {
+    let cwd = std::env::current_dir()?;
+    let config = Config::load(&cwd)?;
+    match action {
+        AgentAction::List { json } => {
+            let profiles = config.agent_profiles();
+            if json {
+                let values = profiles
+                    .values()
+                    .map(|profile| {
+                        json!({
+                            "name": profile.name,
+                            "description": profile.description,
+                            "tools": profile.tools,
+                            "model": profile.model,
+                            "thinking": profile.thinking,
+                            "max_turn_requests": profile.max_turn_requests,
+                            "max_duration_secs": profile.max_duration_secs,
+                            "allow_subagents": profile.allow_subagents,
+                            "read_only": profile.read_only
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({"agents": values}))?
+                );
+            } else {
+                println!(
+                    "{:<12} {:<10} {:<8} DESCRIPTION",
+                    "NAME", "THINKING", "SUBAGENTS"
+                );
+                for profile in profiles.values() {
+                    println!(
+                        "{:<12} {:<10} {:<8} {}",
+                        profile.name,
+                        profile.thinking.as_deref().unwrap_or("-"),
+                        if profile.allow_subagents { "yes" } else { "no" },
+                        profile.description
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn config_command(action: ConfigAction) -> Result<()> {
+    let cwd = std::env::current_dir()?;
+    match action {
+        ConfigAction::Migrate { to } => {
+            if to != 3 {
+                bail!("only --to 3 is supported");
+            }
+            let path = config_target(&cwd);
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            let mut value: toml::Value =
+                toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+            let mut migrated = 0usize;
+            if let Some(providers) = value
+                .get_mut("providers")
+                .and_then(toml::Value::as_table_mut)
+            {
+                for (id, provider) in providers.iter_mut() {
+                    let Some(table) = provider.as_table_mut() else {
+                        continue;
+                    };
+                    if table.contains_key("api") {
+                        table.remove("kind");
+                        continue;
+                    }
+                    let Some(kind) = table.get("kind").and_then(toml::Value::as_str) else {
+                        continue;
+                    };
+                    let api = match kind {
+                        "openai" => "openai-completions",
+                        "anthropic" => "anthropic-messages",
+                        "mock" => "mock",
+                        other => bail!("provider '{id}' has unknown kind '{other}'"),
+                    };
+                    table.remove("kind");
+                    table.insert("api".into(), toml::Value::String(api.into()));
+                    migrated += 1;
+                }
+            }
+            atomic_write(&path, toml::to_string_pretty(&value)?.as_bytes())?;
+            println!(
+                "Migrated {migrated} provider(s) to the 1.3 format in {}",
+                path.display()
             );
         }
     }
@@ -297,11 +897,12 @@ fn skills_command(json_output: bool) -> Result<()> {
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn run_command(
+struct RunOptions {
     prompt: Option<String>,
     model: Option<String>,
     thinking: Option<String>,
+    agent: Option<String>,
+    api_key: Option<String>,
     cwd: Option<PathBuf>,
     max_turn_requests: usize,
     timeout: Option<String>,
@@ -309,47 +910,70 @@ async fn run_command(
     quiet: bool,
     no_instructions: bool,
     no_skills: bool,
+    cancel_children: bool,
     forced_skills: Vec<String>,
-) -> Result<i32> {
-    let cwd = cwd.unwrap_or(std::env::current_dir()?);
+}
+
+async fn run_command(options: RunOptions) -> Result<i32> {
+    let cwd = options.cwd.unwrap_or(std::env::current_dir()?);
     let cwd = cwd
         .canonicalize()
         .with_context(|| format!("cannot use cwd {}", cwd.display()))?;
     let mut config = Config::load(&cwd)?;
-    if max_turn_requests > 0 {
-        config.max_turn_requests = max_turn_requests;
+    if options.max_turn_requests > 0 {
+        config.max_turn_requests = options.max_turn_requests;
     }
-    let model = match model {
+    let profile = options
+        .agent
+        .as_deref()
+        .map(|name| config.agent_profile(name))
+        .transpose()?;
+    let model_id = options
+        .model
+        .clone()
+        .or_else(|| profile.as_ref().and_then(|profile| profile.model.clone()));
+    let model = match model_id {
         Some(id) => config
             .model(&id)
             .cloned()
             .with_context(|| format!("unknown model '{id}'"))?,
         None => config.resolved_default_model()?.clone(),
     };
-    let thinking =
-        thinking.unwrap_or_else(|| model.effective_default_thinking(&config.default_thinking));
+    let thinking = options
+        .thinking
+        .clone()
+        .or_else(|| {
+            profile
+                .as_ref()
+                .and_then(|profile| profile.thinking.clone())
+        })
+        .unwrap_or_else(|| model.effective_default_thinking(&config.default_thinking));
     if !model.supports_thinking(&thinking) {
         bail!(
             "model '{}' does not support thinking '{}'; supported: {}",
             model.id,
             thinking,
-            model.thinking.join(", ")
+            model.thinking.levels.join(", ")
         );
     }
+    if let Some(key) = options.api_key {
+        if let Some(provider) = config.providers.get_mut(&model.provider) {
+            provider.runtime_api_key = Some(key);
+        }
+    }
     let mut skills_config = config.skills.clone();
-    if no_skills {
+    if options.no_skills {
         skills_config.enabled = false;
     }
     let config = Arc::new(config);
     let skills = Arc::new(SkillRegistry::discover(&skills_config, &cwd)?);
-    for name in &forced_skills {
+    for name in &options.forced_skills {
         if skills.find(name).is_none() {
             eprintln!("harsnake: unknown skill '{name}'");
             return Ok(2);
         }
     }
-    let prompt_for_skill = prompt.clone();
-    if let Some(text) = &prompt_for_skill {
+    if let Some(text) = &options.prompt {
         if let Some(rest) = text.trim_start().strip_prefix("/skill:") {
             let name = rest.split_whitespace().next().unwrap_or("");
             if skills.find(name).is_none() {
@@ -359,13 +983,41 @@ async fn run_command(
         }
     }
     let mcp = McpManager::connect(&config.mcp, Vec::new()).await?;
-    let tools = Arc::new(
-        ToolRegistry::new(cwd.clone())
-            .with_skill_roots(skills.roots().to_vec(), skills_config.allow_write)
-            .with_mcp(mcp),
-    );
-    let agent = Arc::new(Agent::new(config.clone(), skills, tools, !no_instructions));
-    let prompt = match prompt {
+    let mut tools = ToolRegistry::new(cwd.clone())
+        .with_skill_roots(skills.roots().to_vec(), skills_config.allow_write)
+        .with_mcp(mcp);
+    if let Some(profile) = &profile {
+        tools = tools.with_allowed_tools(profile.tools.clone());
+    }
+    let tools = Arc::new(tools);
+    let agent = match profile {
+        Some(profile) => {
+            let manager = SubagentManager::root(
+                config.clone(),
+                skills.clone(),
+                tools.clone(),
+                !options.no_instructions,
+            );
+            Arc::new(
+                Agent::new_with_profile(
+                    config.clone(),
+                    skills,
+                    tools,
+                    !options.no_instructions,
+                    profile,
+                    0,
+                )
+                .with_subagents(manager),
+            )
+        }
+        None => Arc::new(Agent::new(
+            config.clone(),
+            skills,
+            tools,
+            !options.no_instructions,
+        )),
+    };
+    let prompt = match options.prompt {
         Some(p) if p != "-" => p,
         _ => read_stdin()?,
     };
@@ -379,25 +1031,29 @@ async fn run_command(
             cancel_for_signal.cancel();
         }
     });
-    let session = Arc::new(SessionRuntime::new(
-        format!("sess_{}", ulid::Ulid::new()),
-        cwd,
-        model.id.clone(),
-        thinking,
-    ));
-    let sink: Arc<dyn EventSink> = if output == "ndjson" {
+    let session = Arc::new(
+        SessionRuntime::new(
+            format!("sess_{}", ulid::Ulid::new()),
+            cwd,
+            model.id.clone(),
+            thinking,
+        )
+        .with_subagents(agent.subagents().expect("root agent has subagents")),
+    );
+    let sink: Arc<dyn EventSink> = if options.output == "ndjson" {
         Arc::new(NdjsonSink::new())
     } else {
-        Arc::new(TextSink::new(quiet))
+        Arc::new(TextSink::new(options.quiet))
     };
     let run = agent.run_turn(
         session,
         prompt,
-        forced_skills,
+        options.forced_skills,
         sink.as_ref(),
         cancel.clone(),
+        options.cancel_children,
     );
-    let result = if let Some(timeout) = timeout {
+    let result = if let Some(timeout) = options.timeout {
         let duration = parse_duration(&timeout)?;
         tokio::select! {
             _ = tokio::time::sleep(duration) => {
@@ -442,6 +1098,48 @@ async fn run_command(
             }
         }
     }
+}
+
+fn parse_api(value: &str) -> Result<ApiKind> {
+    match value {
+        "openai-completions" => Ok(ApiKind::OpenaiCompletions),
+        "openai-responses" => Ok(ApiKind::OpenaiResponses),
+        "anthropic-messages" => Ok(ApiKind::AnthropicMessages),
+        "google-generative-ai" => Ok(ApiKind::GoogleGenerativeAi),
+        "mock" => Ok(ApiKind::Mock),
+        other => bail!(
+            "unknown API '{other}'; use openai-completions, openai-responses, anthropic-messages or google-generative-ai"
+        ),
+    }
+}
+
+fn config_target(cwd: &Path) -> PathBuf {
+    if let Ok(path) = std::env::var("HARSNAKE_CONFIG") {
+        if !path.is_empty() {
+            return PathBuf::from(path);
+        }
+    }
+    let project = cwd.join("harsnake.toml");
+    if project.is_file() {
+        return project;
+    }
+    dirs::config_dir()
+        .unwrap_or_else(|| cwd.to_path_buf())
+        .join("harsnake")
+        .join("config.toml")
+}
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn auth_path_display() -> String {
+    auth::auth_path()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "<unavailable>".into())
 }
 
 fn read_stdin() -> Result<String> {
@@ -540,6 +1238,7 @@ impl EventSink for TextSink {
             }
             AgentEvent::Error { message, .. } => eprintln!("harsnake: {message}"),
             AgentEvent::TurnStarted { .. } | AgentEvent::Usage { .. } => {}
+            AgentEvent::TokenUsage { .. } => {}
             AgentEvent::TurnFinished { .. } => {
                 println!();
             }
@@ -613,6 +1312,9 @@ impl EventSink for NdjsonSink {
             }
             AgentEvent::Usage { used, size } => json!({
                 "type": "usage_update", "seq": seq, "ts": ts, "used": used, "size": size
+            }),
+            AgentEvent::TokenUsage { input, output } => json!({
+                "type": "token_usage", "seq": seq, "ts": ts, "input": input, "output": output, "total": input + output
             }),
             AgentEvent::CompactionStarted {
                 reason,

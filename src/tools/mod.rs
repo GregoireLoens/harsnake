@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -37,6 +38,8 @@ pub struct ToolRegistry {
     allow_skill_write: bool,
     mcp: Option<Arc<McpManager>>,
     bash_timeout: Duration,
+    allowed: Option<Vec<String>>,
+    denied: HashSet<String>,
 }
 
 impl ToolRegistry {
@@ -47,6 +50,8 @@ impl ToolRegistry {
             allow_skill_write: false,
             mcp: None,
             bash_timeout: Duration::from_secs(120),
+            allowed: None,
+            denied: HashSet::new(),
         }
     }
 
@@ -61,8 +66,44 @@ impl ToolRegistry {
         self
     }
 
+    pub fn with_allowed_tools(mut self, tools: Option<Vec<String>>) -> Self {
+        self.allowed = tools;
+        self
+    }
+
+    pub fn with_denied_tools(mut self, tools: impl IntoIterator<Item = String>) -> Self {
+        self.denied = tools.into_iter().collect();
+        self
+    }
+
+    pub fn rebase(&self, cwd: PathBuf) -> Self {
+        Self {
+            cwd,
+            skill_roots: self.skill_roots.clone(),
+            allow_skill_write: self.allow_skill_write,
+            mcp: self.mcp.clone(),
+            bash_timeout: self.bash_timeout,
+            allowed: self.allowed.clone(),
+            denied: self.denied.clone(),
+        }
+    }
+
     pub fn cwd(&self) -> &Path {
         &self.cwd
+    }
+
+    pub fn allows_tool(&self, name: &str) -> bool {
+        if self.denied.contains(name) {
+            return false;
+        }
+        let Some(allowed) = &self.allowed else {
+            return true;
+        };
+        allowed.iter().any(|tool| {
+            tool == name
+                || tool == "mcp__*" && name.starts_with("mcp__")
+                || tool.ends_with('*') && name.starts_with(tool.trim_end_matches('*'))
+        })
     }
 
     pub fn specs(&self) -> Vec<ToolSpec> {
@@ -73,14 +114,27 @@ impl ToolRegistry {
             bash_spec(),
             glob_spec(),
             grep_spec(),
-        ];
+        ]
+        .into_iter()
+        .filter(|spec| self.allows_tool(&spec.name))
+        .collect::<Vec<_>>();
         if let Some(mcp) = &self.mcp {
-            specs.extend(mcp.tool_specs());
+            specs.extend(
+                mcp.tool_specs()
+                    .into_iter()
+                    .filter(|spec| self.allows_tool(&spec.name)),
+            );
         }
         specs
     }
 
     pub async fn execute(&self, call: &ToolCall, cancel: &CancellationToken) -> ToolOutcome {
+        if !self.allows_tool(&call.name) {
+            return err(format!(
+                "tool '{}' is not available to this agent profile",
+                call.name
+            ));
+        }
         if call.name.starts_with("mcp__") {
             let Some(mcp) = &self.mcp else {
                 return err(format!("MCP tool '{}' is not available", call.name));

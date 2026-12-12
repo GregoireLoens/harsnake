@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -26,6 +27,8 @@ struct Scenario {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 struct Step {
+    #[serde(default)]
+    prompt_contains: Option<String>,
     #[serde(default)]
     expect: Option<Expect>,
     #[serde(default)]
@@ -73,11 +76,15 @@ struct MockUsage {
 
 struct State {
     scenario: Scenario,
-    step: usize,
 }
 
 pub struct MockProvider {
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
+}
+
+fn shared_states() -> &'static Mutex<HashMap<String, Arc<Mutex<State>>>> {
+    static STATES: OnceLock<Mutex<HashMap<String, Arc<Mutex<State>>>>> = OnceLock::new();
+    STATES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 impl MockProvider {
@@ -86,13 +93,19 @@ impl MockProvider {
             Ok(path) if !path.is_empty() => {
                 let text = std::fs::read_to_string(&path)
                     .map_err(|e| anyhow::anyhow!("reading mock scenario {path}: {e}"))?;
-                serde_json::from_str(&text)
-                    .map_err(|e| anyhow::anyhow!("parsing mock scenario {path}: {e}"))?
+                let parsed = serde_json::from_str(&text)
+                    .map_err(|e| anyhow::anyhow!("parsing mock scenario {path}: {e}"))?;
+                let mut states = shared_states().lock().unwrap();
+                let state = states
+                    .entry(path.clone())
+                    .or_insert_with(|| Arc::new(Mutex::new(State { scenario: parsed })))
+                    .clone();
+                return Ok(Self { state });
             }
             _ => Scenario::default(),
         };
         Ok(Self {
-            state: Mutex::new(State { scenario, step: 0 }),
+            state: Arc::new(Mutex::new(State { scenario })),
         })
     }
 
@@ -227,10 +240,14 @@ impl Provider for MockProvider {
                     format!("msg_{}", ulid::Ulid::new()),
                 )
             } else {
-                let step = state.scenario.steps.get(state.step).cloned();
-                if step.is_some() {
-                    state.step += 1;
-                }
+                let prompt = request
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|message| message.role == Role::User)
+                    .map(|message| message.text.as_str())
+                    .unwrap_or("");
+                let step = take_step(&mut state.scenario.steps, prompt);
                 (
                     step,
                     state.scenario.chunk_delay_ms.unwrap_or(0),
@@ -244,6 +261,8 @@ impl Provider for MockProvider {
             return Ok(ProviderResponse {
                 text: compaction_summary.clone(),
                 thinking: String::new(),
+                thinking_signature: None,
+                provider_items: Vec::new(),
                 tool_calls: Vec::new(),
                 finish_reason: FinishReason::Stop,
                 usage: Usage {
@@ -255,6 +274,7 @@ impl Provider for MockProvider {
         }
 
         let step = step.unwrap_or_else(|| Step {
+            prompt_contains: None,
             emit: Some(Emit {
                 text: Some("OK".to_string()),
                 ..Default::default()
@@ -313,6 +333,8 @@ impl Provider for MockProvider {
         Ok(ProviderResponse {
             text: emit.text.unwrap_or_default(),
             thinking: emit.thinking.unwrap_or_default(),
+            thinking_signature: None,
+            provider_items: Vec::new(),
             tool_calls,
             finish_reason: finish,
             usage: Usage {
@@ -330,4 +352,24 @@ impl Provider for MockProvider {
 
 fn default_summary() -> String {
     "## Goal\nContinue the task.\n\n## Progress\n- Compaction performed.\n\n## Next Steps\n1. Continue from the recent messages.".to_string()
+}
+
+fn take_step(steps: &mut Vec<Step>, prompt: &str) -> Option<Step> {
+    if let Some(first) = steps.first() {
+        if first.prompt_contains.is_none() {
+            return Some(steps.remove(0));
+        }
+    }
+    if let Some(index) = steps.iter().position(|step| {
+        step.prompt_contains
+            .as_ref()
+            .map(|needle| prompt.contains(needle))
+            .unwrap_or(false)
+    }) {
+        return Some(steps.remove(index));
+    }
+    let index = steps
+        .iter()
+        .position(|step| step.prompt_contains.is_none())?;
+    Some(steps.remove(index))
 }

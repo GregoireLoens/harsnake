@@ -13,7 +13,7 @@ ACP-first personal coding harness built on OpenCode Core. No HTTP server, no TUI
 - Lean direct tools (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `subagent`, `skill`) with ACP permission requests.
 - `shell` via the client's ACP terminal (`terminal/create` → `wait_for_exit` → `output` → `kill/release`), with a local `Bun`/Node fallback.
 - MCP stdio/HTTP servers passed by ACP `session/new` or `session/load`, exposed lazily through `mcp.list` / `mcp.describe` / `mcp.call` (direct MCP tools are hidden).
-- Opt-in Code Mode (`execute`) with a filtered tool catalog (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `mcp`); disabled by default.
+- Opt-in Code Mode (`execute`) in Core full mode: `path`, `Bun.file`/`Bun.write`/`Bun.Glob`, persistent REPL across calls, and `timeout`/`background` inputs, with a filtered catalog (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `mcp`); disabled by default.
 - Token usage exposed in the prompt response under `_meta["harsnake/usage"]` and logged as `token.ledger`.
 - Title heuristic on the first prompt: no title model call.
 
@@ -107,7 +107,7 @@ npm test
 npm run typecheck
 ```
 
-The suite (12 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP lazy gateway, subagents, Code Mode, core-lean graph replacements, cancellation, restart/load replay, list/delete, token usage, and config merging.
+The suite (13 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP lazy gateway, subagents, full Code Mode (path/Bun/REPL), core-lean graph replacements, cancellation, restart/load replay, list/delete, token usage, and config merging.
 
 ## Architecture
 
@@ -134,7 +134,7 @@ in every Location instance. The three-line Core patch is vendored under
 ## MVP limitations
 
 - The lean graph replaces optional Location nodes, but the `@opencode/core` npm package still ships their modules; a tree-shaken Core build would require a full source fork/build.
-- Code Mode is opt-in and uses Core basic mode; full Code Mode (`path`/`Bun` globals) is not enabled.
+- Code Mode is opt-in and runs Core full mode; `codemode_agents` (`agent()`/`llm()` inside scripts) remains disabled.
 - No web / image generation / skills UI yet; Core subagents work through the `subagent` tool.
 - No `session/fork` (not in ACP v1 stable).
 - MCP resources/prompts/OAuth are not exposed.

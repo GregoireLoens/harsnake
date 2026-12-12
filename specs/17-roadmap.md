@@ -134,7 +134,7 @@ ouverte et n'est pas nécessaire au comportement MVP.
 
 ## 8. Phase 6 — Extensions (optionnel)
 
-- Code Mode ;
+- Code Mode (livré en mode full : `path`, `Bun`, REPL, derrière `codemode.enabled`) ;
 - skills avancées ;
 - `question` via ACP elicitation ;
 - FS/terminal délégués au client ;

@@ -83,15 +83,15 @@ Implémenté et testé :
 - `shell` via terminal ACP (fallback local) ;
 - MCP stdio/HTTP via passerelle lazy `mcp.list` / `mcp.describe` / `mcp.call` ;
 - sous-agents via l’outil Core `subagent` (testé) ;
-- Code Mode opt-in via `codemode.enabled` et l’outil `execute` (catalogue filtré, testé) ;
+- Code Mode opt-in via `codemode.enabled` : mode full Core (`path`, `Bun.file`/`Bun.write`/`Bun.Glob`, REPL persistant, `timeout`/`background`) avec catalogue filtré, testé ;
 - profil `core.profile: "lean"` : watchers désactivés, tools élagués, dépendances directes réduites, et remplacement réel des nœuds optionnels du graphe Location (`Artifact`, `Generate`, `Voice`, `UsageLimits`, `WebSearch`, `Reference`, `Form`, `Rpc`, `WorktreeStrategies`, `McpTool`) via un patch minimal de Core ;
 - usage tokens dans `_meta["harsnake/usage"]` et `token.ledger` ;
-- tests : `test/*.test.ts` (12 tests), dont un test du graphe lean en runtime.
+- tests : `test/*.test.ts` (13 tests), dont un test du graphe lean en runtime et un test Code Mode full.
 
 Écarts connus du MVP :
 
 - `session/fork` n'existe pas dans ACP v1 stable ;
-- Code Mode basic seulement (pas de `path`/`Bun` globals, pas de REPL) ;
+- `codemode_agents` (`agent()`/`llm()` dans les scripts) reste désactivé ;
 - pas de web, images, skills UI ;
 - le bundle npm `@opencode/core` contient encore les modules remplacés : le graphe ne les boote plus, mais un build Core tree-shaké demanderait un fork complet ;
 - pas de test Paseo automatisé (tests via SDK ACP).

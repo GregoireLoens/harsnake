@@ -27,6 +27,22 @@ export type CreateSessionInput = {
   agent?: string
 }
 
+/**
+ * Core resolves Code Mode from its experimental flags. Harsnake's `codemode.enabled`
+ * switch maps to full Code Mode: `path`/`Bun` globals plus the persistent REPL.
+ * User `experimental` keys are preserved; the Harsnake switch wins for these two.
+ */
+function coreConfigContent(config: LoadedConfig): string | undefined {
+  if (!config.codemode) return config.content
+  const parsed = config.content ? JSON.parse(config.content) : {}
+  parsed.experimental = {
+    ...(parsed.experimental ?? {}),
+    full_codemode: true,
+    codemode_repl: true,
+  }
+  return JSON.stringify(parsed)
+}
+
 export class CoreHost {
   private constructor(
     private readonly runtime: ManagedRuntime.ManagedRuntime<any, any>,
@@ -51,7 +67,7 @@ export class CoreHost {
         App.node.replace(App.configured({ version: "0.1.0", channel: "local" })),
         Config.node.replace(
           Config.configured({
-            content: options.config.content,
+            content: coreConfigContent(options.config),
             global: false,
             project: false,
             claude: false,

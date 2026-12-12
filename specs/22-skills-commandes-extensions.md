@@ -174,6 +174,13 @@ Un outil `execute` permet au modèle d'écrire un programme qui appelle les outi
 - sortie bornée ;
 - timeout.
 
+État implémenté : `codemode.enabled` active le mode full de Core via les flags
+`experimental.full_codemode` et `experimental.codemode_repl`. Les scripts disposent
+de `path`, `Bun.file`/`Bun.write`/`Bun.Glob`, d'un REPL persistant par session, et des
+entrées `timeout`/`background`. Le catalogue reste limité aux outils Harsnake
+(`read`, `write`, `edit`, `glob`, `grep`, `shell`, `mcp`). `codemode_agents` reste
+désactivé.
+
 ### 4.4 Activation
 
 - config `codemode.enabled` (implémenté) ;

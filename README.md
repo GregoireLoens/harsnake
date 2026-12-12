@@ -1,164 +1,162 @@
-# Harsnake
+<p align="center">
+  <img src="logo/tete-serpent.png" alt="Harsnake" width="180">
+</p>
 
-ACP-first personal coding harness built on OpenCode Core. No HTTP server, no TUI, no desktop: one process, ACP over stdio, SQLite sessions, OpenAI-compatible providers, and the client's terminal for shell commands.
+<h1 align="center">Harsnake</h1>
 
-> Status: MVP implemented. The design lives in [`specs/`](specs/). The OpenCode source analysis lives in [`docs/`](docs/).
+<p align="center">
+  A lightweight, headless coding agent harness in Rust — CLI and ACP first.
+</p>
 
-## What works
+Harsnake is a small autonomous coding agent for people who want the harness, not the UI. It runs one prompt to completion, auto-approves every tool call, streams progress, and exposes both a non-interactive CLI and an **Agent Client Protocol v1** server for Paseo.
 
-- `harsnake acp` — ACP stdio server (`initialize`, `session/new`, `load`, `list`, `resume`, `prompt`, `cancel`, `close`, `delete`, `fork`, `set_mode`, `set_config_option`).
-- Durable sessions on OpenCode Core/SQLite, including `session/load` replay and resume after a process restart.
-- OpenAI-compatible providers (vLLM, Ollama, llama.cpp, LM Studio, DeepSeek, Qwen, GLM, OpenRouter, Together, Fireworks, Groq…).
-- Image prompt blocks forwarded to vision-capable models; image reads work through `read`. Image generation is a phase 2 extension.
-- `core.profile: "lean"` by default: watchers disabled, lean tool pruning, optional MCP/Code Mode; the Location graph replaces unused optional nodes (artifacts, generation, voice, web search, forms, RPC, worktrees, direct MCP tools); `full` restores the unpruned graph and tool registry.
-- Lean direct tools (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `subagent`, `skill`) with ACP permission requests. Skills are loaded from explicit config paths and from `<cwd>/.harsnake/skills/`.
-- `shell` via the client's ACP terminal (`terminal/create` → `wait_for_exit` → `output` → `kill/release`), with a local `Bun`/Node fallback.
-- MCP stdio/HTTP servers passed by ACP `session/new` or `session/load` or local `mcp.servers`, exposed lazily through `mcp.list` / `mcp.describe` / `mcp.call`, plus `resources`, `read_resource`, `prompts` and `prompt`; `mcp.allow` filters servers and tools.
-- Opt-in `webfetch` via `tools.web.enabled`: bounded Core fetch with the `webfetch` permission; disabled by default.
-- Opt-in Code Mode (`execute`) in Core full mode: `path`, `Bun.file`/`Bun.write`/`Bun.Glob`, persistent REPL across calls, and `timeout`/`background` inputs, with a filtered catalog (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `mcp`); `codemode.agents` additionally enables `agent()`/`llm()` inside scripts. Disabled by default.
-- Token usage and the Core context ledger exposed in `_meta["harsnake/usage"]` (totals, sections, buckets, budget, compaction state) and logged as `token.ledger`.
-- Compaction and tool-output limits mapped from `context.compaction`, `context.toolOutputMax`, `tools.shell.*` and `tools.tool_output`.
-- Project commands from `.harsnake/commands/*.md`, plus `/model`, `/agent`, `/compact` shortcuts and `available_commands_update`.
-- Redacted logs, optional file logging with rotation, database/config permissions, external-directory checks, and destructive shell-command blocking.
-- `harsnake doctor` and `harsnake debug <config|db|tokens>` diagnostics.
-- Title heuristic on the first prompt: no title model call.
+## Features
 
-## Install
+- **CLI** — `harsnake run`, `harsnake models`, `harsnake skills`, `harsnake acp`
+- **ACP v1 over stdio** — sessions, streaming updates, model/thinking config options, cancellation, skill commands
+- **Auto-approval** — native tools and MCP tools execute without permission prompts
+- **Autonomous loop** — retries, tool-error recovery, continuation on truncation, no default turn cap
+- **OpenAI-compatible + Anthropic providers** — OpenAI, OpenCode Go, llama.cpp/Ollama, OpenRouter, Anthropic
+- **Native tools** — `read_file`, `write_file`, `edit_file`, `bash`, `glob`, `grep`
+- **MCP client** — stdio and Streamable HTTP, tool namespacing, per-session servers
+- **Agent Skills** — `SKILL.md` discovery in `.agents/skills` and `~/.agents/skills`, progressive disclosure, `skill` tool, `/skill:<name>`
+- **Compaction** — Pi defaults (`reserve 16 384`, `keep recent 20 000`) with optional ACP `compaction_update`
+- **No GUI, no TUI, no REPL** — the terminal is for commands; Paseo (or another ACP client) is the interactive surface
 
-```bash
-npm install
-```
-
-`npm install` also runs `scripts/patch-core.mjs`, which applies the small
-`vendor/core-patch` change to `@opencode/core@2.5.1`. If you install with
-`--ignore-scripts`, run `npm run patch:core` once.
-
-Run from source:
+## Build
 
 ```bash
-npm run acp
-# or
-node bin/harsnake.mjs acp
+cargo build --release
+./target/release/harsnake --version
 ```
 
-Build/bundle later:
-
-```bash
-npm run build
-```
+Linux x86_64 is the primary target; macOS is secondary. Windows is not supported in 1.0.
 
 ## Configure
 
-Harsnake reads, in order:
+```bash
+cp harsnake.toml.example harsnake.toml
+# or: mkdir -p ~/.config/harsnake && cp harsnake.toml.example ~/.config/harsnake/config.toml
+```
 
-1. `HARSNAKE_CONFIG_CONTENT`
-2. `HARSNAKE_CONFIG`
-3. `<cwd>/.harsnake/config.jsonc`
-4. `~/.config/harsnake/config.jsonc`
+Set the API key environment variable for the provider you use:
 
-Minimal local provider:
+```bash
+export OPENCODE_GO_API_KEY=...
+# or OPENAI_API_KEY / ANTHROPIC_API_KEY
+```
 
-```jsonc
+`harsnake models` lists the configured models. `AGENTS.md` at the workspace root is loaded into the system prompt.
+
+## CLI
+
+```bash
+# One prompt, auto-approved tools, streamed text
+harsnake run "Add a test for parse_config and make cargo test pass" \
+  --model deepseek-v4.1-flash --thinking high --cwd ~/projet
+
+# Machine-readable NDJSON events
+harsnake run --output ndjson "Fix the failing test"
+
+# Prompt from stdin
+echo "Review this change" | harsnake run -
+
+# Force a skill
+harsnake run --skill pdf-tools "Extract the tables"
+
+# List models and skills
+harsnake models --json
+harsnake skills --json
+```
+
+Exit codes: `0` completed, `1` incomplete/error, `2` usage/skill error, `3` config/auth, `130` cancelled.
+
+## Paseo / ACP
+
+Harsnake implements ACP v1:
+
+```bash
+harsnake acp
+```
+
+Register it as a custom ACP provider in Paseo (`~/.paseo/config.json`):
+
+```json
 {
-  "model": "local/qwen",
-  "providers": {
-    "local": {
-      "name": "Local",
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "http://127.0.0.1:8000/v1",
-        "provider": "local",
-        "apiKey": "none"
-      },
-      "models": {
-        "qwen": {
-          "modelID": "Qwen/Qwen2.5-Coder-32B-Instruct",
-          "name": "Qwen Coder",
-          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-          "limit": { "context": 32768, "output": 8192 },
-          "cost": { "input": 0, "output": 0 }
-        }
+  "agents": {
+    "providers": {
+      "harsnake": {
+        "extends": "acp",
+        "label": "Harsnake",
+        "command": ["/absolute/path/to/harsnake", "acp"],
+        "env": {
+          "HARSNAKE_CONFIG": "/home/you/.config/harsnake/config.toml"
+        },
+        "enabled": true
       }
     }
   }
 }
 ```
 
-See [`harsnake.example.jsonc`](harsnake.example.jsonc) for a cloud example.
+Paseo discovers models and thinking levels from ACP `configOptions`. Harsnake accepts Paseo's injected HTTP MCP server and exposes those tools to the model. Skills are advertised through `available_commands_update`; `/skill:<name>` also works as a plain prompt command.
 
-Environment:
+## Skills
 
-| Variable | Effect |
-| --- | --- |
-| `HARSNAKE_CONFIG` | config file |
-| `HARSNAKE_CONFIG_CONTENT` | inline JSON/JSONC config |
-| `HARSNAKE_DB` | SQLite path (default `$XDG_DATA_HOME/harsnake/harsnake.db`) |
-| `HARSNAKE_HOME` | data home override |
-| `HARSNAKE_MODEL` | `provider/model` override |
-| `HARSNAKE_PROFILE` | `lean` (default) or `full` |
-| `HARSNAKE_CODEMODE` | `1` enables full Code Mode (`0` disables) |
-| `HARSNAKE_CODEMODE_AGENTS` | `1` enables `agent()`/`llm()` inside Code Mode |
-| `HARSNAKE_WEB` | `1` enables the opt-in `webfetch` tool |
-| `HARSNAKE_LOG_LEVEL` | `error`, `warn`, `info`, `debug`, `trace` |
-| `HARSNAKE_LOG_FORMAT` | `text` or `json` |
-
-## Paseo
-
-Declare an ACP agent whose command is:
-
-```bash
-harsnake acp
-```
-
-Paseo 0.18.2 advertises `terminal: true` and `fs.*: false`; Harsnake therefore delegates shell commands to Paseo's terminal and keeps filesystem tools local. See [`specs/23-adr-001-paseo-capabilities.md`](specs/23-adr-001-paseo-capabilities.md).
-
-## Test
-
-```bash
-npm test
-npm run typecheck
-```
-
-The suite (44 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, image prompt blocks, tool calls + permissions with rejection, skills and auto-discovery, ACP terminal shell and local fallback, opt-in `webfetch`, lazy MCP stdio/HTTP/allowlist/config/resources/prompts, subagents, full Code Mode (path/Bun/REPL), Code Mode agents (`llm()`), core-lean graph replacements, session fork/list pagination/replay with tool calls, commands, model switching, crash recovery, backup/restore, security checks, token ledger, logger redaction, CLI diagnostics, and config merging. It also drives a real Paseo 0.18.2 daemon with Harsnake as a custom ACP provider (`initialize`, `session/new`, prompt, permissions, terminal); that test is skipped when Paseo 0.18.2 is not installed.
-
-## Architecture
+A skill is an Agent Skills directory:
 
 ```text
-Paseo / ACP client
-  │ ACP stdio (NDJSON)
-  ▼
-src/main.ts
-  ├─ src/acp/server.ts      ACP handlers, updates, permissions
-  ├─ src/host.ts            CoreHost: ManagedRuntime over Core
-  ├─ src/tools/shell.ts     ACP terminal shell (+ local fallback)
-  ├─ src/config.ts          config + database path
-  └─ OpenCode Core          Session, Bus, Tool, Permission, MCP, SQLite
-       └─ vendor/core-patch  childReplacements for the lean Location graph
+my-skill/
+├── SKILL.md
+├── references/
+└── scripts/
 ```
 
-The `core-lean` profile is a real graph replacement, not only a tool filter:
-`Artifact`, `Generate`, `Voice`, `UsageLimits`, `WebSearch`, `Reference`, `Form`,
-`Rpc`, `WorktreeStrategies`, and `McpTool` are mocked with dependency-free layers
-in every Location instance. The three-line Core patch is vendored under
-[`vendor/core-patch`](vendor/core-patch/) and applied by `npm install`; see
-[`scripts/vendor-core.mjs`](scripts/vendor-core.mjs) to regenerate it.
+```markdown
+---
+name: my-skill
+description: What it does and when to use it.
+---
 
-## MVP limitations
+Instructions for the model.
+```
 
-- The lean graph replaces optional Location nodes, but the `@opencode/core` npm package still ships their modules; a tree-shaken Core build is a v2 optimization, not an MVP behavior.
-- `session/fork` is a Harsnake ACP extension (ACP v1 has no stable fork method); clients that do not call it are unaffected.
-- MCP resources/prompts/OAuth are not exposed.
-- One process per agent; multi-session sharing the same `cwd` shares a Core instance.
+Discovery is **only** via:
 
-## Optional extensions (phase 2)
+- project `.agents/skills/` (from the workspace up to the git root)
+- user `~/.agents/skills/`
 
-- `websearch` with a configured provider and the `network` permission;
-- image/video generation providers and media storage (image input is already supported);
-- a skills UI beyond the existing `skill` tool;
-- physically tree-shaken `core-min` build.
+Extra locations can be added in `[skills].paths`. Only `name` and `description` are loaded at startup; the full `SKILL.md` is loaded when the model calls the `skill` tool or when `/skill:<name>` is used. Skill directories are read-only to the file tools by default.
 
-These are specified as extensions in [`specs/22-skills-commandes-extensions.md`](specs/22-skills-commandes-extensions.md) and are disabled by default.
+## MCP
+
+MCP servers are **opt-in**; none is enabled by default. Configure stdio or HTTP servers:
+
+```toml
+[mcp.context7]
+transport = "stdio"
+command = "npx"
+args = ["-y", "@upstash/context7-mcp"]
+enabled = true
+```
+
+Paseo injects its own MCP server per session; no configuration is required for that.
+
+## Security
+
+Harsnake executes every tool without asking for approval, including `bash` and MCP tools. It has the same permissions as the user running it. Use it in a trusted workspace, ideally a container or a disposable worktree. Filesystem tools are confined to the workspace and read-only skill roots, but shell commands are not sandboxed.
+
+## Development
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo build --release
+```
+
+The test suite covers CLI, ACP, MCP (stdio + HTTP), skills, compaction, model/thinking options and cancellation. The 1.0 specification lives in [docs/specs/harsnake-1.0.md](docs/specs/harsnake-1.0.md), the 1.1 distribution/branding specification in [docs/specs/harsnake-1.1.md](docs/specs/harsnake-1.1.md), the implementation map in [docs/implementation.md](docs/implementation.md), and the Paseo checklist in [docs/e2e-paseo.md](docs/e2e-paseo.md).
 
 ## License
 
-Apache-2.0. See [`LICENSE`](LICENSE).
+MIT

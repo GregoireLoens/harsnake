@@ -1,13 +1,5 @@
-node_modules/
-dist/
-*.db
-*.db-wal
-*.db-shm
-.harsnake/
-tmp-*
-coverage/
-.DS_Store
-
-# Vendored Core patch files mirror the npm dist layout
-!vendor/core-patch/dist/
-!vendor/core-patch/dist/**
+/target
+/dist
+/.paseo-test.toml
+/.env
+*.log

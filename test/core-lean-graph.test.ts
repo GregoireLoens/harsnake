@@ -25,6 +25,7 @@ test("core-lean replaces optional location nodes at runtime", async () => {
     logFormat: "text",
     codemode: false,
     codemodeAgents: false,
+    web: false,
     profile: "lean",
   }
   const host = await CoreHost.create({ config, log: new Logger({ level: "error", format: "text" }) })

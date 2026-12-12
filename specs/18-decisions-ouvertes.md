@@ -10,9 +10,9 @@
 - Impact : binaire, chemins, package, docs.
 - À trancher avant la première release.
 
-### Q-002 — Licence
+### Q-002 — Résolu : Apache-2.0
 
-- Proposition : MIT (comme OpenCode).
+- Décision : Apache-2.0, cohérente avec `LICENSE` et Core.
 - Impact : distribution, contributions.
 
 ### Q-003 — Distribution
@@ -206,10 +206,11 @@ Décision :
 - Proposition : supporter plus tard ; Unix d'abord.
 - Impact : shell, chemins, signaux.
 
-### Q-035 — Tests Paseo
+### Q-035 — Résolu : e2e Paseo automatisé + harness fake
 
-- Proposition : e2e manuel + harness fake en CI.
-- Impact : confiance.
+- `test/acp-paseo.test.ts` lance un daemon Paseo 0.18.2 réel.
+- Le test est ignoré si Paseo 0.18.2 n'est pas installé.
+- Les autres scénarios restent couverts par le harness ACP/fake provider.
 
 ## 8. Décisions déjà prises
 

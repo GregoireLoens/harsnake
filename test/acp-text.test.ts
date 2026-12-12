@@ -26,14 +26,24 @@ test("ACP text prompt streams agent_message_chunk and ends the turn", async () =
         mcpServers: [],
       })
       assert.match(created.sessionId, /^ses_/)
+      assert.equal(created.configOptions?.[0]?.id, "model")
+      assert.equal(created.configOptions?.[0]?.currentValue, "local/qwen")
+      assert.ok(created.configOptions?.[0]?.options?.some((option: any) => option.value === "local/qwen"))
 
       const response = await ctx.request(methods.agent.session.prompt, {
         sessionId: created.sessionId,
         prompt: [{ type: "text", text: "Say hello" }],
       })
       assert.equal(response.stopReason, "end_turn")
-      assert.equal(response._meta?.["harsnake/usage"]?.input, 10)
-      assert.equal(response._meta?.["harsnake/usage"]?.output, 5)
+      const usage = response._meta?.["harsnake/usage"]
+      assert.equal(usage?.input, 10)
+      assert.equal(usage?.output, 5)
+      assert.ok(usage?.ledger, "context ledger missing")
+      assert.ok(usage.ledger.total >= 0)
+      assert.equal(usage.ledger.budget, 32768)
+      assert.ok(usage.ledger.sections.tools > 0)
+      assert.ok(Array.isArray(usage.ledger.buckets))
+      assert.ok(usage.ledger.buckets.length > 0)
     })
     const text = updates
       .filter((update) => update.sessionUpdate === "agent_message_chunk")

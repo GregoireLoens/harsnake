@@ -43,7 +43,7 @@ test("ACP session/load replays history after a process restart", async () => {
         clientInfo: { name: "resume-second", version: "0" },
       })
       const loaded = await ctx.request(methods.agent.session.load, { sessionId: sessionID, cwd: dir, mcpServers: [] })
-      assert.deepEqual(loaded, {})
+      assert.equal(loaded.configOptions?.[0]?.id, "model")
     })
     assert.ok(updates.some((update) => update.sessionUpdate === "user_message_chunk"))
     assert.ok(updates.some((update) => update.sessionUpdate === "agent_message_chunk"))

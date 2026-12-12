@@ -16,7 +16,9 @@
     "test:unit": "node --import tsx --test test/*.test.ts",
     "postinstall": "node scripts/patch-core.mjs",
     "patch:core": "node scripts/patch-core.mjs",
-    "vendor:core": "node scripts/vendor-core.mjs"
+    "vendor:core": "node scripts/vendor-core.mjs",
+    "test:coverage": "node --import tsx --test --experimental-test-coverage test/*.test.ts",
+    "check": "npm run typecheck && npm run build && npm test"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.15.0",

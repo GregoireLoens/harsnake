@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { loadConfig } from "../src/config"
+import { coreConfigContent, loadConfig } from "../src/config"
 
 test("config files merge and inline content has highest precedence", () => {
   const dir = mkdtempSync(join(tmpdir(), "harsnake-config-"))
@@ -38,5 +38,56 @@ test("config files merge and inline content has highest precedence", () => {
     if (previousInline === undefined) delete process.env.HARSNAKE_CONFIG_CONTENT
     else process.env.HARSNAKE_CONFIG_CONTENT = previousInline
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("core config maps codemode and compaction settings", () => {
+  const loaded = loadConfig()
+  const content = JSON.parse(
+    coreConfigContent({
+      ...loaded,
+      content: JSON.stringify({ model: "local/qwen" }),
+      codemode: true,
+      codemodeAgents: true,
+      compaction: { auto: true, keep: { tokens: 2000 }, buffer: 4915 },
+    })!,
+  )
+  assert.equal(content.experimental.full_codemode, true)
+  assert.equal(content.experimental.codemode_repl, true)
+  assert.equal(content.experimental.codemode_agents, true)
+  assert.deepEqual(content.compaction, { auto: true, keep: { tokens: 2000 }, buffer: 4915 })
+})
+
+test("config parses model context, compaction, tool output and shell limits", () => {
+  const previous = process.env.HARSNAKE_CONFIG_CONTENT
+  process.env.HARSNAKE_CONFIG_CONTENT = JSON.stringify({
+    model: "local/qwen",
+    providers: {
+      local: {
+        models: {
+          qwen: { limit: { context: 32768, output: 4096 } },
+        },
+      },
+    },
+    context: {
+      compaction: { keepTokens: 2000, hard: 0.85 },
+      toolOutputMax: 1500,
+    },
+    tools: {
+      shell: { mode: "local", maxOutputChars: 1234, timeoutMs: 5000 },
+    },
+  })
+  try {
+    const loaded = loadConfig()
+    assert.deepEqual(loaded.modelContext, { context: 32768, output: 4096 })
+    assert.deepEqual(loaded.compaction, { auto: true, keep: { tokens: 2000 }, buffer: 4915 })
+    assert.deepEqual(loaded.toolOutput, { maxBytes: 5250 })
+    assert.deepEqual(loaded.shell, { mode: "local", maxOutputChars: 1234, timeoutMs: 5000 })
+    const content = JSON.parse(coreConfigContent(loaded)!)
+    assert.deepEqual(content.compaction, { auto: true, keep: { tokens: 2000 }, buffer: 4915 })
+    assert.deepEqual(content.tool_output, { max_bytes: 5250 })
+  } finally {
+    if (previous === undefined) delete process.env.HARSNAKE_CONFIG_CONTENT
+    else process.env.HARSNAKE_CONFIG_CONTENT = previous
   }
 })

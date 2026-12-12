@@ -83,24 +83,41 @@ Implémenté et testé :
 - outils Core (read/write/edit/glob/grep…) + permissions ACP, refus converti en tool error sans couper le turn ;
 - `shell` via terminal ACP (fallback local) ;
 - `webfetch` opt-in via `tools.web.enabled`, avec permission `webfetch` et fetch Core borné ;
-- MCP stdio/HTTP via passerelle lazy `mcp.list` / `mcp.describe` / `mcp.call` ;
+- MCP stdio/HTTP via passerelle lazy `mcp.list` / `mcp.describe` / `mcp.call`, allowlist `mcp.allow`, serveurs locaux `mcp.servers`, connexion au premier usage (testé) ;
 - sous-agents via l’outil Core `subagent` (testé) ;
-- skills explicites via la config `skills`, chargées par l’outil `skill` (testé) ;
+- skills explicites et découverte `<cwd>/.harsnake/skills/`, chargées par l’outil `skill` (testé) ;
 - Code Mode opt-in via `codemode.enabled` : mode full Core (`path`, `Bun.file`/`Bun.write`/`Bun.Glob`, REPL persistant, `timeout`/`background`) avec catalogue filtré, testé ; `codemode.agents` active en plus `agent()`/`llm()` dans les scripts (testé) ;
 - profil `core.profile: "lean"` : watchers désactivés, tools élagués, dépendances directes réduites, et remplacement réel des nœuds optionnels du graphe Location (`Artifact`, `Generate`, `Voice`, `UsageLimits`, `WebSearch`, `Reference`, `Form`, `Rpc`, `WorktreeStrategies`, `McpTool`) via un patch minimal de Core ;
 - intégration Paseo 0.18.2 automatisée : daemon réel, provider ACP `harsnake-test`, `initialize`, `session/new`, prompt, permissions et terminal (testé, ignoré si Paseo absent) ;
-- usage tokens dans `_meta["harsnake/usage"]` et `token.ledger` ;
-- tests : `test/*.test.ts` (21 tests), dont un test du graphe lean en runtime, un test Code Mode full, un test Code Mode agents, un test fork, un test webfetch, un test image, un test skill, un test refus de permission, un test shell local et un test Paseo.
+- ledger de contexte dans `_meta["harsnake/usage"]` (totaux, sections, buckets, budget, compaction) et `token.ledger` ;
+- mapping `compaction`, `tool_output`, `tools.shell.mode/maxOutputChars/timeoutMs`, `context.toolOutputMax` ;
+- commandes projet `.harsnake/commands/*.md`, `/model`, `/agent`, `/compact`, `available_commands_update` (testé) ;
+- modèle annoncé via `configOptions`, changement de modèle via `session/set_config_option` (testé) ;
+- reprise après `kill -9`, replay des tool calls, pagination `session/list`, backup/restore (testés) ;
+- sécurité : redaction des logs, fichier de log rotatif, permissions DB/config, contrôle `external_directory`, symlinks, blocage `sudo`/commandes destructives (testés) ;
+- diagnostics `harsnake doctor` et `harsnake debug config|db|tokens`, CLI `--log-level`/`--model` (testés) ;
+- tests : `test/*.test.ts` (43 tests), dont graphe lean, Code Mode full/agents, Paseo, fork, webfetch, image, skills, commandes, modèle, MCP lazy/HTTP/allowlist, crash, backup, sécurité, ledger, logger et CLI.
 
 Optimisation v2 :
 
 - le bundle npm `@opencode/core` contient encore les modules remplacés : le graphe ne les boote plus, mais un build Core tree-shaké reste à faire.
 
+Écarts fonctionnels encore ouverts :
+
+- budget de contexte non imposé par Harsnake : le ledger est observé, mais les plafonds exacts de `09-context-tokens` et la sélection d'historique restent gérés par Core ;
+- `additionalDirectories` ACP non appliqués aux accès fichiers ;
+- shell background non supporté ;
+- MCP resources/prompts/apps/OAuth/SSE non exposés ;
+- PDF non testé, Windows non supporté ;
+- plugins externes non supportés.
+
 Extensions phase 2 (hors MVP, désactivées par défaut) :
 
 - `websearch` avec provider configuré et permission `network` ;
 - génération d'images/vidéos et stockage média (l'entrée image est déjà supportée) ;
-- skills UI au-delà de l'outil `skill`.
+- skills UI au-delà de l'outil `skill` ;
+- `question` via elicitation, `todowrite`, artifacts, automation, machines, worktrees ;
+- tree-shaking physique `core-min`.
 
 ## 5. Périmètre de la v1
 

@@ -11,12 +11,16 @@ ACP-first personal coding harness built on OpenCode Core. No HTTP server, no TUI
 - OpenAI-compatible providers (vLLM, Ollama, llama.cpp, LM Studio, DeepSeek, Qwen, GLM, OpenRouter, Together, Fireworks, Groq…).
 - Image prompt blocks forwarded to vision-capable models; image reads work through `read`. Image generation is a phase 2 extension.
 - `core.profile: "lean"` by default: watchers disabled, lean tool pruning, optional MCP/Code Mode; the Location graph replaces unused optional nodes (artifacts, generation, voice, web search, forms, RPC, worktrees, direct MCP tools); `full` restores the unpruned graph and tool registry.
-- Lean direct tools (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `subagent`, `skill`) with ACP permission requests. Skills can be loaded from explicit config paths through the `skill` tool.
+- Lean direct tools (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `subagent`, `skill`) with ACP permission requests. Skills are loaded from explicit config paths and from `<cwd>/.harsnake/skills/`.
 - `shell` via the client's ACP terminal (`terminal/create` → `wait_for_exit` → `output` → `kill/release`), with a local `Bun`/Node fallback.
-- MCP stdio/HTTP servers passed by ACP `session/new` or `session/load`, exposed lazily through `mcp.list` / `mcp.describe` / `mcp.call` (direct MCP tools are hidden).
+- MCP stdio/HTTP servers passed by ACP `session/new` or `session/load` or local `mcp.servers`, exposed lazily through `mcp.list` / `mcp.describe` / `mcp.call`; `mcp.allow` filters servers and tools.
 - Opt-in `webfetch` via `tools.web.enabled`: bounded Core fetch with the `webfetch` permission; disabled by default.
 - Opt-in Code Mode (`execute`) in Core full mode: `path`, `Bun.file`/`Bun.write`/`Bun.Glob`, persistent REPL across calls, and `timeout`/`background` inputs, with a filtered catalog (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `mcp`); `codemode.agents` additionally enables `agent()`/`llm()` inside scripts. Disabled by default.
-- Token usage exposed in the prompt response under `_meta["harsnake/usage"]` and logged as `token.ledger`.
+- Token usage and the Core context ledger exposed in `_meta["harsnake/usage"]` (totals, sections, buckets, budget, compaction state) and logged as `token.ledger`.
+- Compaction and tool-output limits mapped from `context.compaction`, `context.toolOutputMax`, `tools.shell.*` and `tools.tool_output`.
+- Project commands from `.harsnake/commands/*.md`, plus `/model`, `/agent`, `/compact` shortcuts and `available_commands_update`.
+- Redacted logs, optional file logging with rotation, database/config permissions, external-directory checks, and destructive shell-command blocking.
+- `harsnake doctor` and `harsnake debug <config|db|tokens>` diagnostics.
 - Title heuristic on the first prompt: no title model call.
 
 ## Install
@@ -89,6 +93,8 @@ Environment:
 | `HARSNAKE_CONFIG` | config file |
 | `HARSNAKE_CONFIG_CONTENT` | inline JSON/JSONC config |
 | `HARSNAKE_DB` | SQLite path (default `$XDG_DATA_HOME/harsnake/harsnake.db`) |
+| `HARSNAKE_HOME` | data home override |
+| `HARSNAKE_MODEL` | `provider/model` override |
 | `HARSNAKE_PROFILE` | `lean` (default) or `full` |
 | `HARSNAKE_CODEMODE` | `1` enables full Code Mode (`0` disables) |
 | `HARSNAKE_CODEMODE_AGENTS` | `1` enables `agent()`/`llm()` inside Code Mode |
@@ -113,7 +119,7 @@ npm test
 npm run typecheck
 ```
 
-The suite (21 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, image prompt blocks, tool calls + permissions with rejection, skills, ACP terminal shell and local fallback, opt-in `webfetch`, MCP lazy gateway, subagents, full Code Mode (path/Bun/REPL), Code Mode agents (`llm()`), core-lean graph replacements, session fork, cancellation, restart/load replay, list/delete, token usage, and config merging. It also drives a real Paseo 0.18.2 daemon with Harsnake as a custom ACP provider (`initialize`, `session/new`, prompt, permissions, terminal); that test is skipped when Paseo 0.18.2 is not installed.
+The suite (43 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, image prompt blocks, tool calls + permissions with rejection, skills and auto-discovery, ACP terminal shell and local fallback, opt-in `webfetch`, lazy MCP stdio/HTTP/allowlist/config, subagents, full Code Mode (path/Bun/REPL), Code Mode agents (`llm()`), core-lean graph replacements, session fork/list pagination/replay with tool calls, commands, model switching, crash recovery, backup/restore, security checks, token ledger, logger redaction, CLI diagnostics, and config merging. It also drives a real Paseo 0.18.2 daemon with Harsnake as a custom ACP provider (`initialize`, `session/new`, prompt, permissions, terminal); that test is skipped when Paseo 0.18.2 is not installed.
 
 ## Architecture
 
@@ -155,4 +161,4 @@ These are specified as extensions in [`specs/22-skills-commandes-extensions.md`]
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+Apache-2.0. See [`LICENSE`](LICENSE).

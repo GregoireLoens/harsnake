@@ -12,13 +12,13 @@ export type ProviderReply = {
   headers?: Record<string, string>
 }
 
-export async function fakeProvider(handler: (body: any, call: number) => ProviderReply) {
+export async function fakeProvider(handler: (body: any, call: number) => ProviderReply | Promise<ProviderReply>) {
   let calls = 0
   const requests: any[] = []
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     let body = ""
     req.on("data", (chunk) => (body += chunk))
-    req.on("end", () => {
+    req.on("end", async () => {
       if (req.url?.endsWith("/models")) {
         res.writeHead(200, { "content-type": "application/json" })
         res.end(JSON.stringify({ data: [{ id: "qwen", object: "model" }] }))
@@ -30,7 +30,14 @@ export async function fakeProvider(handler: (body: any, call: number) => Provide
         parsed = JSON.parse(body || "{}")
       } catch {}
       requests.push(parsed)
-      const reply = handler(parsed, calls)
+      let reply: ProviderReply
+      try {
+        reply = await handler(parsed, calls)
+      } catch (error) {
+        res.writeHead(500, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: String(error) }))
+        return
+      }
       res.writeHead(reply.status ?? 200, {
         "content-type": "text/event-stream",
         "cache-control": "no-cache",

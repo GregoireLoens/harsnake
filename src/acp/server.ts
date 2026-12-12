@@ -1,5 +1,6 @@
 import { agent, methods, ndJsonStream, RequestError } from "@agentclientprotocol/sdk"
 import { Effect } from "effect"
+import { discoverCommands, renderCommand, type Command } from "../commands.js"
 import { Readable, Writable } from "node:stream"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -17,8 +18,10 @@ type SessionState = {
   unsubscribe?: () => Promise<void>
   toolNames: Map<string, string>
   toolInputs: Map<string, any>
+  commands: Map<string, Command>
   lastUsage?: any
   lastCost?: number
+  lastContext?: any
 }
 
 function iso(value: any): string | undefined {
@@ -43,6 +46,86 @@ function toolKind(name: string): any {
 
 function textContent(text: string): any {
   return { type: "text", text }
+}
+
+function configOptions(info: any, models: any[]): any[] {
+  if (!models.length) return []
+  const current = info.model
+    ? `${info.model.providerID}/${info.model.id}${info.model.variant && info.model.variant !== "default" ? `#${info.model.variant}` : ""}`
+    : `${models[0].providerID}/${models[0].id}`
+  const options = models.flatMap((model: any) => {
+    const value = `${model.providerID}/${model.id}`
+    return [
+      { value, name: model.name ?? model.id },
+      ...(model.variants ?? []).map((variant: any) => ({
+        value: `${value}#${variant.id}`,
+        name: `${model.name ?? model.id} (${variant.name ?? variant.id})`,
+      })),
+    ]
+  })
+  return [
+    {
+      id: "model",
+      name: "Model",
+      description: "Model used by this session",
+      category: "model",
+      type: "select",
+      currentValue: current,
+      options,
+    },
+  ]
+}
+
+function usageMeta(context: any, totals: any, cost: any, modelContext?: any): any {
+  const buckets = Object.fromEntries(
+    (context?.buckets ?? []).map((bucket: any) => [bucket.id, bucket.tokens ?? 0]),
+  )
+  const prompt = context?.prompt
+  const system = (prompt?.system ?? []).reduce((sum: number, item: any) => sum + (item.tokens ?? 0), 0)
+  const tools =
+    context?.toolTokens ??
+    (prompt?.tools ?? []).reduce((sum: number, item: any) => sum + (item.tokens ?? 0), 0)
+  const ledger = context
+    ? {
+        model: context.window?.model
+          ? `${context.window.model.providerID}/${context.window.model.id}`
+          : undefined,
+        source: prompt?.source,
+        estimated: prompt?.source === "estimated",
+        sections: {
+          system,
+          tools,
+          instructions:
+            (buckets.agents ?? 0) + (buckets.agents_global ?? 0) + (buckets.agents_local ?? 0) + (buckets.files ?? 0),
+          skills: buckets.skills ?? 0,
+          mcp: buckets.mcp ?? 0,
+          summary: buckets.compaction ?? 0,
+          history: buckets.chat ?? 0,
+          toolOutputs: (buckets.shell ?? 0) + (buckets.media ?? 0),
+          user: buckets.notices ?? 0,
+          reasoning: buckets.reasoning ?? 0,
+          codemode: buckets.codemode ?? 0,
+        },
+        total: context.estimatedTotal,
+        budget: context.window?.limit || modelContext?.context || 0,
+        measured: context.window?.measured,
+        compactionTrigger: context.window?.compactionTrigger,
+        reserve: context.window?.reserve || modelContext?.output,
+        compacted: context.compacted,
+        compactionCount: context.compactionCount,
+        buckets: context.buckets,
+        steps: (context.steps ?? []).slice(-8),
+      }
+    : undefined
+  return {
+    input: totals?.input,
+    output: totals?.output,
+    reasoning: totals?.reasoning,
+    cacheRead: totals?.cache?.read,
+    cacheWrite: totals?.cache?.write,
+    cost,
+    ...(ledger ? { ledger } : {}),
+  }
 }
 
 function promptText(params: any): { text: string; files: any[] } {
@@ -86,7 +169,18 @@ export class AcpServer {
   constructor(
     private readonly host: CoreHost,
     private readonly log: Logger,
+    private readonly limits: { maxMessageBytes: number; notificationQueue: number; permissionTimeoutMs: number } = {
+      maxMessageBytes: 8 * 1024 * 1024,
+      notificationQueue: 10_000,
+      permissionTimeoutMs: 0,
+    },
   ) {}
+
+  private checkSize(params: any): void {
+    if (Buffer.byteLength(JSON.stringify(params ?? {})) > this.limits.maxMessageBytes) {
+      throw RequestError.invalidParams(params, "request exceeds acp.maxMessageBytes")
+    }
+  }
 
   async run(): Promise<void> {
     const app = agent({ name: "harsnake" })
@@ -126,6 +220,7 @@ export class AcpServer {
     })
 
     app.onRequest(methods.agent.session.new, async (ctx: any) => {
+      this.checkSize(ctx.params)
       const cwd = ctx.params.cwd
       if (typeof cwd !== "string" || !cwd.startsWith("/")) {
         throw RequestError.invalidParams({ cwd }, "cwd must be an absolute path")
@@ -146,8 +241,10 @@ export class AcpServer {
         capabilities: ctx.params,
         toolNames: new Map(),
         toolInputs: new Map(),
+        commands: discoverCommands(cwd),
       }
       this.sessions.set(info.id, state)
+      await this.publishCommands(ctx, state)
       this.log.info("acp session new", { sessionID: info.id, cwd })
       return {
         sessionId: info.id,
@@ -159,11 +256,12 @@ export class AcpServer {
             { id: "explore", name: "Explore", description: "Read-only exploration" },
           ],
         },
-        configOptions: [],
+        configOptions: configOptions(info, await this.host.models(info)),
       }
     })
 
     app.onRequest(methods.agent.session.load, async (ctx: any) => {
+      this.checkSize(ctx.params)
       const state = await this.attach(ctx.params.sessionId, ctx.params.cwd, ctx.params)
       await this.host.installShell(state.info, ctx.client, this.clientCapabilities?.terminal === true).catch((error) => {
         this.log.warn("shell tool installation failed", { error: String(error) })
@@ -172,10 +270,12 @@ export class AcpServer {
         this.log.warn("mcp installation failed", { error: String(error) })
       })
       await this.replay(ctx, state)
-      return {}
+      await this.publishCommands(ctx, state)
+      return { configOptions: configOptions(state.info, await this.host.models(state.info)) }
     })
 
     app.onRequest(methods.agent.session.resume, async (ctx: any) => {
+      this.checkSize(ctx.params)
       const state = await this.attach(ctx.params.sessionId, ctx.params.cwd, ctx.params)
       await this.host.installShell(state.info, ctx.client, this.clientCapabilities?.terminal === true).catch((error) => {
         this.log.warn("shell tool installation failed", { error: String(error) })
@@ -183,13 +283,15 @@ export class AcpServer {
       await this.host.installMcp(state.info, ctx.params.mcpServers ?? []).catch((error) => {
         this.log.warn("mcp installation failed", { error: String(error) })
       })
+      await this.publishCommands(ctx, state)
       return { sessionId: state.id }
     })
 
     app.onRequest(methods.agent.session.list, async (ctx: any) => {
       const result = await this.host.list({
         directory: ctx.params.cwd,
-        limit: ctx.params.limit,
+        limit: ctx.params.limit ?? ctx.params._meta?.limit ?? 50,
+        cursor: ctx.params.cursor ?? undefined,
       })
       return {
         sessions: result.data.map((info: any) => ({
@@ -198,7 +300,7 @@ export class AcpServer {
           title: info.title,
           updatedAt: iso(info.time?.updated ?? info.time?.created),
         })),
-        nextCursor: result.cursor?.next?.id ?? undefined,
+        nextCursor: result.cursor?.next ?? undefined,
       }
     })
 
@@ -213,6 +315,7 @@ export class AcpServer {
     // ACP v1 has no stable fork method; Harsnake exposes the spec's session/fork
     // extension over the same ACP channel.
     app.onRequest("session/fork", (params: any) => params ?? {}, async (ctx: any) => {
+      this.checkSize(ctx.params)
       if (typeof ctx.params?.sessionId !== "string") {
         throw RequestError.invalidParams(ctx.params, "sessionId is required")
       }
@@ -233,8 +336,10 @@ export class AcpServer {
         capabilities: ctx.params,
         toolNames: new Map(),
         toolInputs: new Map(),
+        commands: discoverCommands(cwd),
       }
       this.sessions.set(info.id, state)
+      await this.publishCommands(ctx, state)
       this.log.info("acp session fork", { sessionID: info.id, parent: ctx.params.sessionId })
       return {
         sessionId: info.id,
@@ -246,6 +351,7 @@ export class AcpServer {
             { id: "explore", name: "Explore", description: "Read-only exploration" },
           ],
         },
+        configOptions: configOptions(info, await this.host.models(info)),
       }
     })
 
@@ -273,23 +379,31 @@ export class AcpServer {
         const [id, variant] = rest.split("#")
         if (!providerID || !id) throw RequestError.invalidParams({ value: ctx.params.value }, "invalid model")
         await this.host.switchModel(state.id, { providerID, id, variant })
+        state.info.model = { providerID, id, variant }
+        const configOptions_ = configOptions(state.info, await this.host.models(state.info))
         await ctx.client.notify(methods.client.session.update, {
           sessionId: state.id,
-          update: { sessionUpdate: "config_option_update", configId: "model", value: ctx.params.value },
+          update: { sessionUpdate: "config_option_update", configOptions: configOptions_ },
         })
-        return {}
+        return { configOptions: configOptions_ }
       }
       throw RequestError.invalidParams({ configId: ctx.params.configId }, "unknown config option")
     })
 
     app.onRequest(methods.agent.session.prompt, async (ctx: any) => {
+      this.checkSize(ctx.params)
       const state = this.require(ctx.params.sessionId)
       if (state.active) throw new RequestError(-32002, "Session is busy")
       const active: { cancelled: boolean; failed?: any } = { cancelled: false }
       state.active = active
       state.lastUsage = undefined
       state.lastCost = undefined
-      const { text, files } = promptText(ctx.params)
+      state.lastContext = undefined
+      const prompt = promptText(ctx.params)
+      const command = await this.handleCommand(ctx, state, prompt.text)
+      if (command.done) return command.done
+      const text = command.text
+      const files = prompt.files
       state.unsubscribe = this.host.subscribe((event) => {
         void this.translate(ctx, state, event).catch((error) => {
           this.log.warn("acp event translation failed", { error: String(error) })
@@ -307,6 +421,19 @@ export class AcpServer {
           }
         }
         await this.host.wait(state.id)
+        state.lastContext = await this.host.contextUsage(state.info)
+        if (state.lastContext) {
+          const buckets = Object.fromEntries(
+            (state.lastContext.buckets ?? []).map((bucket: any) => [bucket.id, bucket.tokens ?? 0]),
+          )
+          this.log.debug("token.ledger.context", {
+            sessionID: state.id,
+            total: state.lastContext.estimatedTotal,
+            budget: state.lastContext.window?.limit,
+            measured: state.lastContext.window?.measured,
+            buckets,
+          })
+        }
       } catch (error) {
         active.failed = error
         this.log.error("prompt failed", { sessionID: state.id, error: String(error) })
@@ -315,29 +442,20 @@ export class AcpServer {
         state.unsubscribe = undefined
         state.active = undefined
       }
+      const usage = usageMeta(state.lastContext, state.lastUsage, state.lastCost, this.host.contextBudget())
+      const meta = state.lastContext || state.lastUsage ? { "harsnake/usage": usage } : undefined
       if (active.cancelled) {
-        return { stopReason: "cancelled" }
+        return { stopReason: "cancelled", ...(meta ? { _meta: meta } : {}) }
       }
       if (active.failed) {
         return {
           stopReason: "refusal",
-          _meta: { error: String(active.failed), "harsnake/usage": state.lastUsage },
+          _meta: { error: String(active.failed), ...(meta ?? {}) },
         }
       }
       return {
         stopReason: "end_turn",
-        _meta: state.lastUsage
-          ? {
-              "harsnake/usage": {
-                input: state.lastUsage.input,
-                output: state.lastUsage.output,
-                reasoning: state.lastUsage.reasoning,
-                cacheRead: state.lastUsage.cache?.read,
-                cacheWrite: state.lastUsage.cache?.write,
-                cost: state.lastCost,
-              },
-            }
-          : undefined,
+        ...(meta ? { _meta: meta } : {}),
       }
     })
 
@@ -370,6 +488,7 @@ export class AcpServer {
       capabilities: params,
       toolNames: new Map(),
       toolInputs: new Map(),
+      commands: discoverCommands(cwd),
     }
     this.sessions.set(sessionID, state)
     return state
@@ -462,6 +581,53 @@ export class AcpServer {
         })
         return
       }
+      case "session.tool.progress":
+        await this.notify(ctx, state, {
+          sessionUpdate: "tool_call_update",
+          toolCallId: event.data.id,
+          status: "in_progress",
+          ...(event.data.content ? { content: this.toolContent(event.data.content) } : {}),
+          ...(event.data.message ? { rawOutput: { message: event.data.message } } : {}),
+        })
+        return
+      case "session.compaction.started":
+      case "session.compaction.ended":
+      case "session.compaction.failed": {
+        const status =
+          event.type === "session.compaction.started"
+            ? "started"
+            : event.type === "session.compaction.ended"
+              ? "completed"
+              : "failed"
+        await this.notify(ctx, state, {
+          sessionUpdate: "session_info_update",
+          _meta: { compaction: { status, ...(event.data ?? {}) } },
+        })
+        return
+      }
+      case "session.retry.scheduled":
+        await this.notify(ctx, state, {
+          sessionUpdate: "session_info_update",
+          _meta: { retry: event.data },
+        })
+        return
+      case "session.agent.selected":
+        if (event.data?.agent) {
+          await this.notify(ctx, state, {
+            sessionUpdate: "current_mode_update",
+            currentModeId: event.data.agent,
+          })
+        }
+        return
+      case "session.model.selected":
+        if (event.data?.model) {
+          state.info.model = event.data.model
+          await this.notify(ctx, state, {
+            sessionUpdate: "config_option_update",
+            configOptions: configOptions(state.info, await this.host.models(state.info)),
+          })
+        }
+        return
       case "session.execution.failed":
         state.active && (state.active.failed = event.data)
         return
@@ -502,7 +668,7 @@ export class AcpServer {
     const toolCallId = data.source?.id ?? data.id
     const title = `${data.action}: ${(data.resources ?? []).join(", ")}`
     try {
-      const response = await ctx.client.request(methods.client.session.requestPermission, {
+      const request = ctx.client.request(methods.client.session.requestPermission, {
         sessionId: state.id,
         toolCall: {
           toolCallId,
@@ -517,6 +683,18 @@ export class AcpServer {
           { optionId: "reject", name: "Reject", kind: "reject_once" },
         ],
       })
+      const response =
+        this.limits.permissionTimeoutMs > 0
+          ? await Promise.race([
+              request,
+              new Promise((_, reject) =>
+                setTimeout(
+                  () => reject(new Error("Permission request timed out")),
+                  this.limits.permissionTimeoutMs,
+                ),
+              ),
+            ])
+          : await request
       let reply: "once" | "always" | "reject" = "reject"
       if (response.outcome?.outcome === "selected") {
         const optionId = response.outcome.optionId
@@ -536,16 +714,118 @@ export class AcpServer {
     }
   }
 
+  private async publishCommands(ctx: any, state: SessionState): Promise<void> {
+    const custom = Array.from(state.commands?.values() ?? []).map((command) => ({
+      name: command.name,
+      description: command.description,
+      ...(command.template.includes("$") ? { input: { hint: "arguments" } } : {}),
+    }))
+    await this.notify(ctx, state, {
+      sessionUpdate: "available_commands_update",
+      availableCommands: [
+        { name: "model", description: "Change the model", input: { hint: "provider/model" } },
+        { name: "agent", description: "Change the agent", input: { hint: "build, plan or explore" } },
+        { name: "compact", description: "Compact the session now" },
+        { name: "clear", description: "Start a new session" },
+        ...custom,
+      ],
+    })
+  }
+
+  private async handleCommand(
+    ctx: any,
+    state: SessionState,
+    text: string,
+  ): Promise<{ text: string; done?: any }> {
+    if (!text.startsWith("/")) return { text }
+    const [name, ...rest] = text.slice(1).split(/\s+/)
+    const args = rest.join(" ")
+    if (name === "model" && args) {
+      const [providerID, tail] = args.split("/")
+      const [id, variant] = (tail ?? "").split("#")
+      if (!providerID || !id) {
+        return { text, done: { stopReason: "refusal", _meta: { error: "usage: /model provider/model" } } }
+      }
+      await this.host.switchModel(state.id, { providerID, id, variant })
+      state.info.model = { providerID, id, variant }
+      await this.notify(ctx, state, {
+        sessionUpdate: "config_option_update",
+        configOptions: configOptions(state.info, await this.host.models(state.info)),
+      })
+      return { text, done: { stopReason: "end_turn" } }
+    }
+    if (name === "agent" && args) {
+      await this.host.switchAgent(state.id, args)
+      state.info.agent = args
+      await this.notify(ctx, state, { sessionUpdate: "current_mode_update", currentModeId: args })
+      return { text, done: { stopReason: "end_turn" } }
+    }
+    if (name === "compact") {
+      await this.host.compact(state.id)
+      return { text, done: { stopReason: "end_turn" } }
+    }
+    if (name === "clear") {
+      return {
+        text,
+        done: { stopReason: "refusal", _meta: { error: "/clear is not supported over ACP; use session/new" } },
+      }
+    }
+    const command = state.commands?.get(name)
+    if (!command) return { text }
+    if (command.agent) {
+      await this.host.switchAgent(state.id, command.agent)
+      state.info.agent = command.agent
+      await this.notify(ctx, state, { sessionUpdate: "current_mode_update", currentModeId: command.agent })
+    }
+    if (command.model) {
+      const [providerID, tail] = command.model.split("/")
+      const [id, variant] = (tail ?? "").split("#")
+      if (providerID && id) {
+        await this.host.switchModel(state.id, { providerID, id, variant })
+        state.info.model = { providerID, id, variant }
+        await this.notify(ctx, state, {
+          sessionUpdate: "config_option_update",
+          configOptions: configOptions(state.info, await this.host.models(state.info)),
+        })
+      }
+    }
+    return { text: renderCommand(command, args) }
+  }
+
   private async replay(ctx: any, state: SessionState): Promise<void> {
     const messages = await this.host.messages(state.id)
-    const limit = Math.max(0, messages.length - 100)
-    for (const message of messages.slice(limit)) {
-      if (message.type === "user" && typeof message.text === "string") {
-        await this.notify(ctx, state, {
-          sessionUpdate: "user_message_chunk",
-          messageId: message.id,
-          content: textContent(message.text),
-        })
+    const content = (items: any[]) =>
+      (items ?? []).map((item: any) =>
+        item.type === "file"
+          ? {
+              type: "resource_link" as const,
+              uri: item.uri,
+              name: item.name,
+              mimeType: item.mime,
+            }
+          : { type: "text" as const, text: String(item.text ?? item) },
+      )
+    for (const message of messages) {
+      if (message.type === "user") {
+        if (typeof message.text === "string") {
+          await this.notify(ctx, state, {
+            sessionUpdate: "user_message_chunk",
+            messageId: message.id,
+            content: textContent(message.text),
+          })
+        }
+        for (const file of message.files ?? []) {
+          await this.notify(ctx, state, {
+            sessionUpdate: "user_message_chunk",
+            messageId: message.id,
+            content: {
+              type: "resource_link",
+              uri: file.source?.uri ?? file.uri,
+              name: file.name,
+              mimeType: file.mime,
+            },
+          })
+        }
       }
       if (message.type === "assistant" && Array.isArray(message.content)) {
         for (const part of message.content) {
@@ -555,6 +835,38 @@ export class AcpServer {
               messageId: message.id,
               content: textContent(part.text),
             })
+          } else if (part.type === "reasoning") {
+            await this.notify(ctx, state, {
+              sessionUpdate: "agent_thought_chunk",
+              messageId: message.id,
+              content: textContent(part.text),
+            })
+          } else if (part.type === "tool") {
+            const status = part.state?.status
+            const toolState = part.state ?? {}
+            await this.notify(ctx, state, {
+              sessionUpdate: "tool_call",
+              toolCallId: part.id,
+              title: part.name,
+              name: part.name,
+              kind: toolKind(part.name),
+              status: "pending",
+            })
+            if (status !== "streaming") {
+              await this.notify(ctx, state, {
+                sessionUpdate: "tool_call_update",
+                toolCallId: part.id,
+                title: part.name,
+                name: part.name,
+                kind: toolKind(part.name),
+                status:
+                  status === "completed" ? "completed" : status === "error" ? "failed" : "in_progress",
+                rawInput: toolState.input,
+                ...(toolState.content ? { content: content(toolState.content) } : {}),
+                ...(status === "completed" ? { rawOutput: toolState.content } : {}),
+                ...(status === "error" ? { rawOutput: toolState.error } : {}),
+              })
+            }
           }
         }
       }

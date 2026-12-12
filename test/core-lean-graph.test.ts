@@ -23,10 +23,14 @@ test("core-lean replaces optional location nodes at runtime", async () => {
     databasePath: join(directory, "harsnake.db"),
     logLevel: "error",
     logFormat: "text",
+    logRedact: true,
     codemode: false,
     codemodeAgents: false,
     web: false,
     profile: "lean",
+    mcp: { enabled: true, allow: [], servers: {} },
+    models: [],
+    acp: { maxMessageBytes: 8 * 1024 * 1024, notificationQueue: 10_000, permissionTimeoutMs: 0 },
   }
   const host = await CoreHost.create({ config, log: new Logger({ level: "error", format: "text" }) })
   try {

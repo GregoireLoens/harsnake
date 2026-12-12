@@ -1,4 +1,7 @@
 import { createInterface } from "node:readline"
+import { writeFileSync } from "node:fs"
+
+if (process.env.MCP_MARKER) writeFileSync(process.env.MCP_MARKER, "started")
 
 const rl = createInterface({ input: process.stdin })
 

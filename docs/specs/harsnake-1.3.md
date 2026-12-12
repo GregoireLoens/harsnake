@@ -1,6 +1,6 @@
 # Harsnake 1.3 — Spécification
 
-> **Statut** : brouillon v0.1, à valider
+> **Statut** : v0.2, décisions intégrées — prête pour implémentation
 > **Date** : 2026-12-12
 > **Portée** : Harsnake 1.3.0
 > **Base** : Harsnake 1.1 (installation, self-update, README)
@@ -26,27 +26,26 @@ La 1.3 conserve les principes de la 1.0 : un binaire Rust, CLI + ACP, auto-appro
 | Domaine | Éléments |
 |---|---|
 | Providers | catalogue de providers, APIs `openai-completions`, `openai-responses`, `anthropic-messages`, `google-generative-ai` |
-| Connexions | API key stockée/env/commande, local sans auth, headers custom |
-| Découverte | liste des modèles du provider, cache, refresh, fallback offline |
+| Connexions | API key stockée/env/commande, local sans auth, headers custom, **OAuth** (Anthropic, OpenAI/ChatGPT, GitHub Copilot) |
+| Découverte | catalogue built-in + découverte provider, cache, refresh, fallback offline |
 | Sélection | provider + modèle `provider/model`, thinking réel du modèle, en CLI et ACP |
 | Thinking | niveaux par modèle (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), mapping, budgets, streaming |
-| Sous-agents | profils, outil `spawn_agent`, contexte isolé, modèle/thinking propres, parallélisme contrôlé |
+| Sous-agents | profils, `spawn_agent` bloquant **et background**, cycle de vie complet, worktree |
 | ACP | `configOptions` modèle groupés par provider, `thought_level` dynamique, tool calls subagent |
-| Tests | catalogue, auth, thinking, sous-agents, Paseo |
+| Tests | catalogue, auth OAuth/API key, thinking, sous-agents, Paseo |
 
 ### 2.2 Should
 
-- OAuth/abonnement (PKCE + device flow) pour Anthropic, OpenAI/ChatGPT et GitHub Copilot.
 - Credentials ambiants AWS Bedrock / Google Vertex.
-- Isolation worktree des sous-agents.
-- Sous-agents en arrière-plan avec `agent_status` / `agent_wait` / `agent_cancel`.
 - Exposition ACP des sessions enfants si le client annonce `subagents`.
+- Fusion automatique des worktrees de sous-agents (sinon merge manuel).
 
 ### 2.3 Won't
 
 - GUI, TUI, marketplace de providers, plugins de providers.
 - Tous les providers de Pi dès la 1.3 (catalogue extensible, sous-ensemble built-in).
 - Subagents récursifs illimités.
+- Détachement de sous-agents après la fin du tour parent.
 - Modification automatique des credentials système.
 - Windows.
 
@@ -57,14 +56,15 @@ La 1.3 conserve les principes de la 1.0 : un binaire Rust, CLI + ACP, auto-appro
 | # | Décision | Proposition |
 |---|---|---|
 | D1 | Modèle de connexion | `provider` + `api` + `auth` + `base_url` + `models` découplés |
-| D2 | Auth | API key (CLI/auth.json/env/commande) et local en Must ; OAuth en Should |
-| D3 | Catalogue | catalogue built-in versionné + découverte provider + overrides `models.json` |
+| D2 | Auth | API key (CLI/auth.json/env/commande), local **et OAuth** en Must |
+| D3 | Catalogue | **les deux** : catalogue built-in versionné + découverte provider + overrides |
 | D4 | Référence modèle | identifiant public `provider/model` ; alias courts seulement si uniques |
 | D5 | Thinking | 7 niveaux Pi, `thinkingLevelMap` par modèle, budgets et adaptive |
-| D6 | Sous-agents | outil bloquant `spawn_agent`, contexte neuf, profils, profondeur 2 |
-| D7 | Parallélisme | plusieurs `spawn_agent` d'un même message peuvent tourner en parallèle (max 4) |
-| D8 | ACP | `configOptions.model` groupé par provider ; `thought_level` recalculé par modèle |
-| D9 | Paseo | provider config standard, sans plugin/icône custom |
+| D6 | Sous-agents | `spawn_agent` bloquant et background, contexte neuf, profils, profondeur 2 |
+| D7 | Parallélisme | plusieurs sous-agents en parallèle, max 4 actifs |
+| D8 | Worktree | `isolation = "worktree"` supporté en 1.3, merge manuel par défaut |
+| D9 | ACP | `configOptions.model` groupé par provider ; `thought_level` recalculé par modèle |
+| D10 | Paseo | provider config standard, sans plugin/icône custom |
 
 ---
 
@@ -93,7 +93,7 @@ models = "dynamic"
 
 - **PROV-01** : un provider DOIT déclarer `api`, `base_url`, `auth` et une source de modèles.
 - **PROV-02** : APIs supportées : `openai-completions`, `openai-responses`, `anthropic-messages`, `google-generative-ai`.
-- **PROV-03** : `auth` supporte `api_key`, `none`, `command`, `headers`, `oauth` (Should).
+- **PROV-03** : `auth` supporte `api_key`, `none`, `command`, `headers`, `oauth` (Must pour Anthropic, OpenAI/ChatGPT, GitHub Copilot).
 - **PROV-04** : `base_url` peut être surchargée par provider/model ; les URLs OpenAI/Anthropic/Gemini sont normalisées.
 - **PROV-05** : un provider inconnu peut être ajouté par config (endpoint compatible), sans extension.
 - **PROV-06** : `harsnake providers list [--json]` expose id, nom, API, auth, état, nombre de modèles.
@@ -109,13 +109,18 @@ models = "dynamic"
 - **AUTH-03 — API key commande** : valeur `!commande` exécutée au moment de la requête, sortie utilisée sans être persistée.
 - **AUTH-04 — Local** : aucun header d'auth ; un header custom peut être ajouté par config.
 - **AUTH-05 — Headers custom** : `[providers.x.headers]` avec valeurs littérales, `$ENV` ou `!commande`.
-- **AUTH-06 — OAuth (Should)** : PKCE loopback + device flow, refresh token, `harsnake auth login <provider> --mode oauth` ; providers ciblés : Anthropic, OpenAI/ChatGPT, GitHub Copilot.
+- **AUTH-06 — OAuth (Must)** : PKCE loopback + device flow, refresh token, `harsnake auth login <provider> --mode oauth`. Providers ciblés : **Anthropic**, **OpenAI/ChatGPT**, **GitHub Copilot**. Le flux DOIT fonctionner avec navigateur local et en mode headless (URL + code à coller).
 - **AUTH-07** : précédence : `--api-key` runtime > `auth.json` > `apiKey`/`auth_env` config > variable d'environnement.
 - **AUTH-08** : `harsnake auth status [--json]` indique provider, mode, source, expiration OAuth, sans afficher le secret.
 - **AUTH-09** : `harsnake auth logout <provider>` supprime le credential stocké et les tokens ; ne touche pas aux variables d'environnement.
 - **AUTH-10** : les tokens OAuth sont rafraîchis automatiquement avant expiration ; un refresh échoué produit une erreur actionnable.
 - **AUTH-11** : aucun secret dans les logs, transcripts, erreurs ACP ou exports.
 - **AUTH-12** : `auth.json` est refusé s'il est lisible par group/other (mode > 0600).
+- **AUTH-13** : OAuth stocke `access_token`, `refresh_token`, `expires_at`, `scopes` et `account` (email/label si fourni), sans jamais logger les tokens.
+- **AUTH-14** : un callback loopback écoute uniquement `127.0.0.1` sur un port éphémère, avec `state`/PKCE vérifiés ; timeout 5 min.
+- **AUTH-15** : GitHub Copilot utilise le device flow ; Anthropic/OpenAI utilisent PKCE + loopback (ou device si le provider l'exige).
+- **AUTH-16** : `harsnake auth login` PEUT ouvrir le navigateur ; en mode headless il affiche l'URL et lit le code saisi.
+- **AUTH-17** : un token expiré sans refresh valide place le provider en `reauth_required` ; les modèles restent listés mais indisponibles.
 
 ---
 
@@ -132,8 +137,9 @@ models = "dynamic"
 - **MODEL-09** : `default_model` peut être un `provider/model` ; un `default_provider` + `default_model` est aussi accepté.
 - **MODEL-10** : les overrides `models.json`/`[[models]]` remplacent les métadonnées d'un modèle existant, sans dupliquer.
 - **MODEL-11** : un provider sans credential valide est listé mais ses modèles sont indisponibles (`auth_required`).
-- **MODEL-12** : la liste ACP est bornée à 1 000 modèles ; au-delà, erreur explicite ou pagination (choisir l'option au moment de l'implémentation).
+- **MODEL-12** : **aucun plafond arbitraire** de modèles dans Paseo/ACP ; tous les modèles disponibles sont exposés. La liste DOIT rester utilisable pour de grands catalogues (groupement provider, génération incrémentale, budget mémoire).
 - **MODEL-13** : `harsnake models --json` inclut `provider`, `id`, `name`, `api`, `context_window`, `max_output_tokens`, `thinking`, `default_thinking`, `available`.
+- **MODEL-14** : la fusion built-in + découverte est déterministe : provider découvert > catalogue built-in > overrides utilisateur, avec une seule entrée par `provider/model`.
 
 ---
 
@@ -210,7 +216,7 @@ allow_subagents = true
 Profils built-in : `general`, `explore`, `review`. Les profils projet peuvent les surcharger.
 
 - **SUB-01** : un profil définit description, tools autorisés, modèle/thinking par défaut, budget et `allow_subagents`.
-- **SUB-02** : les sous-agents partagent le `cwd` par défaut ; `explore`/`review` sont read-only.
+- **SUB-02** : les sous-agents bloquants partagent le `cwd` par défaut ; `explore`/`review` sont read-only ; un sous-agent background qui écrit DOIT utiliser `isolation = "worktree"` par défaut.
 - **SUB-03** : un sous-agent ne reçoit **pas** l'historique complet du parent ; il reçoit la tâche, le prompt système, `AGENTS.md`, les skills activées et les fichiers explicitement mentionnés.
 - **SUB-04** : les tools MCP et skills sont filtrés par le profil ; un profil read-only ne voit pas `write_file`, `edit_file`, `bash`.
 - **SUB-05** : un sous-agent peut utiliser un modèle et un thinking différents du parent.
@@ -223,8 +229,18 @@ Profils built-in : `general`, `explore`, `review`. Les profils projet peuvent le
 - **SUB-12** : une erreur d'un enfant est un résultat d'outil, pas un crash du parent.
 - **SUB-13** : les sous-agents sont auto-approuvés comme le parent.
 - **SUB-14** : l'usage et le coût des enfants sont agrégés dans la session parente et dans `usage_update`.
-- **SUB-15** : `spawn_agent` est bloquant par défaut : le parent attend le résultat avant de continuer.
-- **SUB-16** : `spawn_agent` prend `description`, `prompt`, `agent`, `model?`, `thinking?`, `isolation?` (`shared|read_only`), `context_files?`.
+- **SUB-15** : `spawn_agent` est bloquant par défaut ; `background = true` retourne immédiatement un `agentId`.
+- **SUB-16** : `spawn_agent` prend `description`, `prompt`, `agent`, `model?`, `thinking?`, `isolation?` (`shared|read_only|worktree`), `background?`, `context_files?`.
+- **SUB-26 — background** : un sous-agent background publie son état (`queued|running|completed|failed|cancelled`) via `agent_status` et les événements ACP ; le parent peut continuer ses outils pendant ce temps.
+- **SUB-27 — cycle de vie** : outils `agent_status(id)`, `agent_wait(id, timeout_ms)`, `agent_cancel(id)`, `agent_send(id, prompt)` et `agent_list()` ; `agent_wait` retourne le résultat final ou `timeout`.
+- **SUB-28 — fin de tour parent** : avant de rendre la réponse finale, le parent DOIT attendre les sous-agents actifs (ou les annuler sur `--cancel-children` explicite). Aucun enfant détaché en 1.3.
+- **SUB-29 — worktree** : `isolation = "worktree"` crée un worktree git dédié sur une branche `harsnake/subagent-<id>` ; le résultat contient chemin, branche, commit et diffstat. La fusion est manuelle en 1.3.
+- **SUB-30 — worktree cleanup** : un worktree sans changement est supprimé automatiquement ; un worktree avec changements est conservé et listé par `agent_status`.
+- **SUB-31 — concurrence** : maximum 4 sous-agents actifs par session, background inclus ; les spawns au-delà attendent ou échouent avec un message explicite.
+- **SUB-32 — timeouts** : chaque sous-agent a `max_duration` (défaut 15 min) et `max_turn_requests`; à l'expiration il est annulé et retourne `failed`/`timeout`.
+- **SUB-33 — notifications** : les transitions background sont émises comme `tool_call_update` ACP et, si disponible, `subagent_update`.
+- **SUB-34 — reprise** : les sous-agents ne survivent pas au redémarrage du process ; le statut est perdu et le parent est informé.
+- **SUB-35 — isolation des écritures** : deux sous-agents background qui écrivent ne peuvent pas partager le même worktree ; worktree distinct par agent.
 - **SUB-17** : un agent enfant ne peut pas modifier le prompt système du parent ni ses tools.
 - **SUB-18** : les sous-agents sont visibles comme un `tool_call` ACP `kind: "other"`, titre `Subagent: <nom>`, avec statut et résultat résumé.
 - **SUB-19** : si le client ACP annonce `subagents`, Harsnake DEVRAIT exposer les sessions enfants (`subagent_update`, `session_message`) ; sinon le résultat reste un tool result.
@@ -234,7 +250,7 @@ Profils built-in : `general`, `explore`, `review`. Les profils projet peuvent le
 
 - **SUB-21** : `context_files` permet au parent de passer des chemins explicitement ; les fichiers sont lus via les outils normaux et soumis au confinement.
 - **SUB-22** : le profil `explore` est read-only par défaut.
-- **SUB-23** : `isolation = "worktree"` est Should ; en 1.3, `shared` et `read_only` sont Must.
+- **SUB-23** : `isolation = "worktree"` est **Must** en 1.3 ; `shared` et `read_only` restent supportés.
 - **SUB-24** : les enfants n'héritent pas des tokens OAuth/API dans leur contexte ; l'accès provider utilise la config/le credential du process.
 - **SUB-25** : les enfants ne peuvent pas lire `auth.json` via leurs tools.
 
@@ -254,13 +270,15 @@ harsnake models --json
 harsnake agents list
 harsnake run "..." --model opencode-go/deepseek-v4.1-flash --thinking xhigh
 harsnake run "..." --agent explore "Analyse le dépôt"
+harsnake run "..." --cancel-children
 ```
 
 - **CLI13-01** : `providers`, `auth`, `models`, `agents` sont des commandes non interactives ; l'ajout peut poser des questions ligne par ligne si les flags manquent.
 - **CLI13-02** : `--thinking` accepte les 7 niveaux ; erreur listant les niveaux du modèle.
 - **CLI13-03** : `--model provider/model` est la forme canonique ; alias unique accepté.
-- **CLI13-04** : `run --agent <profil>` lance le prompt avec ce profil (sous-agent racine).
+- **CLI13-04** : `run --agent <profil>` lance le prompt avec ce profil (agent racine) ; `--cancel-children` annule les sous-agents actifs à la fin du tour au lieu de les attendre.
 - **CLI13-05** : `models --refresh` effectue la découverte réseau ; sans refresh, cache/fallback.
+- **CLI13-06** : `agent_status`, `agent_wait`, `agent_cancel`, `agent_send`, `agent_list` sont des outils du modèle, pas des commandes CLI.
 
 ### 8.2 ACP / Paseo
 
@@ -270,6 +288,7 @@ harsnake run "..." --agent explore "Analyse le dépôt"
 - **ACP13-04** : Paseo peut sélectionner n'importe quel modèle du catalogue ; la sélection est propre à la session.
 - **ACP13-05** : les sous-agents sont des tool calls ; les sessions enfants ACP sont optionnelles (capability `subagents`).
 - **ACP13-06** : aucun appel réseau au démarrage ACP ; la découverte de modèles est faite au `session/new` ou via cache.
+- **ACP13-07** : aucun plafond arbitraire de modèles ; tous les modèles disponibles sont exposés, groupés par provider, et les grands catalogues restent utilisables.
 
 ---
 
@@ -292,7 +311,8 @@ harsnake run "..." --agent explore "Analyse le dépôt"
 - **TEST13-03** : cache/offline : pas de réseau au démarrage, refresh explicite.
 - **TEST13-04** : modèle `provider/model`, alias unique, collision d'alias.
 - **TEST13-05** : auth API key env, stockée, commande, priorité.
-- **TEST13-06** : OAuth mock (PKCE/device, refresh, expiration) si Should implémenté.
+- **TEST13-06** : OAuth mock Anthropic/OpenAI (PKCE loopback) et Copilot (device flow), refresh, expiration.
+- **TEST13-07** : catalogue built-in + découverte provider fusionnés, overrides, aucune entrée dupliquée.
 
 ### 10.2 Thinking
 
@@ -311,13 +331,17 @@ harsnake run "..." --agent explore "Analyse le dépôt"
 - **TEST13-16** : profil explore read-only, refus des writes.
 - **TEST13-17** : résultat tronqué à 16 Kio et résumé.
 - **TEST13-18** : erreur enfant → tool result `failed`, parent continue.
+- **TEST13-19** : background `agent_status`/`agent_wait`/`agent_cancel`/`agent_send` et attente en fin de tour.
+- **TEST13-20** : worktree isolation, branche, diffstat, cleanup sans changement, merge manuel.
+- **TEST13-21** : concurrence 4, timeout, mort du process sans orphelin.
 
 ### 10.4 Paseo
 
-- **TEST13-19** : Paseo liste tous les modèles du provider et permet d'en choisir un.
-- **TEST13-20** : Paseo affiche les niveaux de thinking réels du modèle sélectionné.
-- **TEST13-21** : un sous-agent via `spawn_agent` apparaît comme tool call et termine.
-- **TEST13-22** : sessions ACP multiples avec providers/modèles différents.
+- **TEST13-22** : Paseo liste tous les modèles du provider (sans plafond) et permet d'en choisir un.
+- **TEST13-23** : Paseo affiche les niveaux de thinking réels du modèle sélectionné.
+- **TEST13-24** : un sous-agent via `spawn_agent` apparaît comme tool call et termine.
+- **TEST13-25** : sessions ACP multiples avec providers/modèles différents.
+- **TEST13-26** : grand catalogue (1 000+ modèles) reste utilisable dans l'UI.
 
 ---
 
@@ -325,10 +349,10 @@ harsnake run "..." --agent explore "Analyse le dépôt"
 
 | Jalon | Contenu | Critère |
 |---|---|---|
-| M1 — Providers | catalogue, auth API key/local, découverte modèles | `models --refresh` + sélection |
+| M1 — Providers | catalogue built-in + découverte, auth API key/local, OAuth | `models --refresh` + sélection |
 | M2 — Thinking | 7 niveaux, mappings provider, ACP | un modèle par API, niveaux corrects |
-| M3 — Sous-agents | profils, spawn, parallélisme, limites | tests SUB-01..20 |
-| M4 — OAuth/Paseo | OAuth Should, Paseo tous modèles | Paseo E2E complet |
+| M3 — Sous-agents | profils, spawn bloquant/background, worktree, limites | tests SUB-01..35 |
+| M4 — Paseo | tous les modèles sans plafond, thinking réel, sous-agents | Paseo E2E complet |
 | M5 — Release | docs, tests, packaging | v1.3.0 |
 
 ---
@@ -339,23 +363,27 @@ harsnake run "..." --agent explore "Analyse le dépôt"
 |---|---|---|
 | Providers hétérogènes | thinking incorrect | mapping par modèle, fixtures de requêtes |
 | Découverte réseau lente | démarrage lent | cache/offline, refresh explicite |
-| OAuth complexe | login cassé | flow mock, fallback API key |
-| Sous-agents coûteux | explosion tokens | budgets, profondeur 2, max 8/tour |
-| Concurrence d'écriture | conflits | read-only par défaut, worktree en Should |
-| Paseo limite les modèles | UI incomplète | groupement, plafond 1 000, tests réels |
+| OAuth complexe | login cassé | flow mock, fallback API key, device flow headless |
+| Sous-agents coûteux | explosion tokens | budgets, profondeur 2, max 8/tour, attente fin de tour |
+| Concurrence d'écriture | conflits | read-only par défaut, worktree obligatoire pour background qui écrit |
+| Grand catalogue Paseo | UI lente | groupement provider, rendu incrémental, tests 1 000+ |
 | Secrets | fuite | auth.json 0600, redaction, tests |
 
 ---
 
-## 13. Questions ouvertes
+## 13. Décisions finales
 
-1. **OAuth en 1.3** : Must ou Should ? Si Must, quels providers exactement (Anthropic, OpenAI/ChatGPT, GitHub Copilot) ?
-2. **Providers built-in** : la liste proposée (OpenAI, Anthropic, Gemini, OpenRouter, OpenCode Go, Copilot, DeepSeek, xAI, Groq, Mistral, local) est-elle la bonne ?
-3. **Sous-agents** : bloquants uniquement en 1.3, ou background avec `agent_status` dès la 1.3 ?
-4. **Isolation** : `worktree` pour les sous-agents en 1.3 ou 1.4 ?
-5. **Catalogue** : built-in versionné + découverte provider, ou uniquement découverte provider ?
-6. **Thinking** : conserver `off` pour les modèles always-thinking, ou le masquer ?
-7. **Paseo** : plafond de modèles et groupement par provider à valider avec l'UI.
+- **OAuth** : Must, providers Anthropic, OpenAI/ChatGPT, GitHub Copilot.
+- **Sous-agents** : bloquants + background, cycle de vie complet (`agent_status`, `agent_wait`, `agent_cancel`, `agent_send`, `agent_list`).
+- **Worktree** : Must en 1.3, merge manuel par défaut.
+- **Catalogue** : built-in + découverte provider, fusionnés.
+- **Paseo** : aucun plafond de modèles.
+
+Points à confirmer à l'implémentation :
+
+1. **Providers built-in** : la liste proposée (OpenAI, Anthropic, Gemini, OpenRouter, OpenCode Go, Copilot, DeepSeek, xAI, Groq, Mistral, local) est-elle la bonne ?
+2. **Thinking** : conserver `off` pour les modèles always-thinking, ou le masquer ?
+3. **Worktree** : merge manuel uniquement, ou commande `agent_merge` en 1.3 ?
 
 ---
 

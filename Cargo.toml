@@ -1,6 +1,6 @@
 [package]
 name = "harsnake"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "A lightweight, headless coding agent harness with CLI and ACP"
@@ -12,6 +12,7 @@ anyhow = "1"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
 dirs = "6"
+flate2 = "1"
 futures-util = "0.3"
 globset = "0.4"
 ignore = "0.4"
@@ -21,6 +22,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
+sha2 = "0.10"
+tar = "0.4"
 time = { version = "0.3", features = ["formatting"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "process", "time", "sync", "io-util", "io-std", "signal"] }
 tokio-util = "0.7"

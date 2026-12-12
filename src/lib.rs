@@ -14,5 +14,6 @@ pub mod messages;
 pub mod providers;
 pub mod skills;
 pub mod tools;
+pub mod update;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

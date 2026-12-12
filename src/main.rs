@@ -67,6 +67,19 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Check for, download and install a new Harsnake release.
+    SelfUpdate {
+        #[arg(long)]
+        check: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        version: Option<String>,
+        #[arg(long)]
+        rollback: bool,
+        #[arg(long)]
+        force: bool,
+    },
     /// Run an Agent Client Protocol v1 server on stdio.
     Acp,
 }
@@ -89,6 +102,37 @@ fn main() {
                 3
             }
         },
+        Command::SelfUpdate {
+            check,
+            json,
+            version,
+            rollback,
+            force,
+        } => {
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("harsnake: cannot start runtime: {e}");
+                    std::process::exit(1);
+                }
+            };
+            match runtime.block_on(harsnake::update::run(harsnake::update::UpdateOptions {
+                check,
+                json,
+                version,
+                rollback,
+                force,
+            })) {
+                Ok(code) => code,
+                Err(e) => {
+                    eprintln!("harsnake: {e:#}");
+                    1
+                }
+            }
+        }
         Command::Acp => {
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()

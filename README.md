@@ -11,7 +11,7 @@ ACP-first personal coding harness built on OpenCode Core. No HTTP server, no TUI
 - OpenAI-compatible providers (vLLM, Ollama, llama.cpp, LM Studio, DeepSeek, Qwen, GLM, OpenRouter, Together, Fireworks, Groq…).
 - Image prompt blocks forwarded to vision-capable models; image reads work through `read`. Image generation is a phase 2 extension.
 - `core.profile: "lean"` by default: watchers disabled, lean tool pruning, optional MCP/Code Mode; the Location graph replaces unused optional nodes (artifacts, generation, voice, web search, forms, RPC, worktrees, direct MCP tools); `full` restores the unpruned graph and tool registry.
-- Lean direct tools (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `subagent`, `skill`) with ACP permission requests.
+- Lean direct tools (`read`, `write`, `edit`, `glob`, `grep`, `shell`, `subagent`, `skill`) with ACP permission requests. Skills can be loaded from explicit config paths through the `skill` tool.
 - `shell` via the client's ACP terminal (`terminal/create` → `wait_for_exit` → `output` → `kill/release`), with a local `Bun`/Node fallback.
 - MCP stdio/HTTP servers passed by ACP `session/new` or `session/load`, exposed lazily through `mcp.list` / `mcp.describe` / `mcp.call` (direct MCP tools are hidden).
 - Opt-in `webfetch` via `tools.web.enabled`: bounded Core fetch with the `webfetch` permission; disabled by default.
@@ -113,7 +113,7 @@ npm test
 npm run typecheck
 ```
 
-The suite (18 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, image prompt blocks, tool calls + permissions, ACP terminal shell, opt-in `webfetch`, MCP lazy gateway, subagents, full Code Mode (path/Bun/REPL), Code Mode agents (`llm()`), core-lean graph replacements, session fork, cancellation, restart/load replay, list/delete, token usage, and config merging. It also drives a real Paseo 0.18.2 daemon with Harsnake as a custom ACP provider (`initialize`, `session/new`, prompt, permissions, terminal); that test is skipped when Paseo 0.18.2 is not installed.
+The suite (19 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, image prompt blocks, tool calls + permissions, skills, ACP terminal shell, opt-in `webfetch`, MCP lazy gateway, subagents, full Code Mode (path/Bun/REPL), Code Mode agents (`llm()`), core-lean graph replacements, session fork, cancellation, restart/load replay, list/delete, token usage, and config merging. It also drives a real Paseo 0.18.2 daemon with Harsnake as a custom ACP provider (`initialize`, `session/new`, prompt, permissions, terminal); that test is skipped when Paseo 0.18.2 is not installed.
 
 ## Architecture
 

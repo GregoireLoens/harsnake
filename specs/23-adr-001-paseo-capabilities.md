@@ -187,10 +187,16 @@ Attendu : les cinq méthodes.
 
 ## 8. Suites
 
-- [ ] Tester `terminal/create` + `wait_for_exit` + `output` avec Paseo.
-- [ ] Vérifier le code de sortie.
+- [x] Tester `terminal/create` + `wait_for_exit` + `output` avec Paseo.
+- [x] Vérifier le code de sortie.
 - [ ] Vérifier la taille de sortie.
 - [ ] Vérifier `terminal/kill` sur timeout.
-- [ ] Vérifier `fs` local.
+- [x] Vérifier `fs` local.
 - [ ] Vérifier le fallback local sans terminal.
 - [ ] Mettre à jour `03-acp.md`, `07-tools-reference.md`, `13-configuration.md`.
+
+Test automatisé : `test/acp-paseo.test.ts` démarre un daemon Paseo 0.18.2 dans un home
+temporaire, déclare Harsnake comme provider ACP, exécute un prompt qui appelle `shell`
+puis `write`, répond aux deux permissions via `paseo permit allow`, et vérifie le
+terminal, le code de sortie, le fichier écrit et le message final. Le test est ignoré
+si Paseo 0.18.2 n'est pas installé.

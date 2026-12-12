@@ -26,7 +26,7 @@ La 1.3 conserve les principes de la 1.0 : un binaire Rust, CLI + ACP, auto-appro
 | Domaine | Éléments |
 |---|---|
 | Providers | catalogue de providers, APIs `openai-completions`, `openai-responses`, `anthropic-messages`, `google-generative-ai` |
-| Connexions | API key stockée/env/commande, local sans auth, headers custom, **OAuth** (Anthropic, OpenAI/ChatGPT, GitHub Copilot) |
+| Connexions | API key stockée/env/commande, local sans auth, headers custom, **OAuth** (OpenAI/ChatGPT, OpenRouter) |
 | Découverte | catalogue built-in + découverte provider, cache, refresh, fallback offline |
 | Sélection | provider + modèle `provider/model`, thinking réel du modèle, en CLI et ACP |
 | Thinking | niveaux par modèle (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), mapping, budgets, streaming |
@@ -93,14 +93,14 @@ models = "dynamic"
 
 - **PROV-01** : un provider DOIT déclarer `api`, `base_url`, `auth` et une source de modèles.
 - **PROV-02** : APIs supportées : `openai-completions`, `openai-responses`, `anthropic-messages`, `google-generative-ai`.
-- **PROV-03** : `auth` supporte `api_key`, `none`, `command`, `headers`, `oauth` (Must pour Anthropic, OpenAI/ChatGPT, GitHub Copilot).
-- **PROV-04** : `base_url` peut être surchargée par provider/model ; les URLs OpenAI/Anthropic/Gemini sont normalisées.
+- **PROV-03** : `auth` supporte `api_key`, `none`, `command`, `headers`, `oauth` (Must pour OpenAI/ChatGPT et OpenRouter).
+- **PROV-04** : `base_url` peut être surchargée par provider/model ; les URLs OpenAI-compatibles sont normalisées. Les APIs `anthropic-messages` et `google-generative-ai` restent disponibles pour un provider custom.
 - **PROV-05** : un provider inconnu peut être ajouté par config (endpoint compatible), sans extension.
 - **PROV-06** : `harsnake providers list [--json]` expose id, nom, API, auth, état, nombre de modèles.
 - **PROV-07** : `harsnake providers add <id>` guide la création (mode non-TUI : questions ligne par ligne ou flags).
 - **PROV-08** : `harsnake providers remove <id>` supprime la config et les credentials associés, avec confirmation.
 - **PROV-09** : les providers désactivés n'apparaissent pas dans le choix ACP.
-- **PROV-10** : les providers built-in de la 1.3 : OpenAI, Anthropic, Google Gemini, OpenRouter, OpenCode Go, GitHub Copilot (API key), DeepSeek, xAI, Groq, Mistral, local OpenAI-compatible.
+- **PROV-10** : les providers built-in de la 1.3 : **OpenAI, OpenRouter, OpenCode Go, DeepSeek, Mistral, local OpenAI-compatible**. Anthropic/Gemini/Copilot ne sont pas built-in ; ils peuvent être ajoutés comme providers custom si nécessaire.
 
 ### 4.2 Modes de connexion
 
@@ -109,7 +109,7 @@ models = "dynamic"
 - **AUTH-03 — API key commande** : valeur `!commande` exécutée au moment de la requête, sortie utilisée sans être persistée.
 - **AUTH-04 — Local** : aucun header d'auth ; un header custom peut être ajouté par config.
 - **AUTH-05 — Headers custom** : `[providers.x.headers]` avec valeurs littérales, `$ENV` ou `!commande`.
-- **AUTH-06 — OAuth (Must)** : PKCE loopback + device flow, refresh token, `harsnake auth login <provider> --mode oauth`. Providers ciblés : **Anthropic**, **OpenAI/ChatGPT**, **GitHub Copilot**. Le flux DOIT fonctionner avec navigateur local et en mode headless (URL + code à coller).
+- **AUTH-06 — OAuth (Must)** : PKCE loopback + device flow, refresh token, `harsnake auth login <provider> --mode oauth`. Providers ciblés : **OpenAI/ChatGPT** et **OpenRouter**. Le flux DOIT fonctionner avec navigateur local et en mode headless (URL + code à coller).
 - **AUTH-07** : précédence : `--api-key` runtime > `auth.json` > `apiKey`/`auth_env` config > variable d'environnement.
 - **AUTH-08** : `harsnake auth status [--json]` indique provider, mode, source, expiration OAuth, sans afficher le secret.
 - **AUTH-09** : `harsnake auth logout <provider>` supprime le credential stocké et les tokens ; ne touche pas aux variables d'environnement.
@@ -118,7 +118,7 @@ models = "dynamic"
 - **AUTH-12** : `auth.json` est refusé s'il est lisible par group/other (mode > 0600).
 - **AUTH-13** : OAuth stocke `access_token`, `refresh_token`, `expires_at`, `scopes` et `account` (email/label si fourni), sans jamais logger les tokens.
 - **AUTH-14** : un callback loopback écoute uniquement `127.0.0.1` sur un port éphémère, avec `state`/PKCE vérifiés ; timeout 5 min.
-- **AUTH-15** : GitHub Copilot utilise le device flow ; Anthropic/OpenAI utilisent PKCE + loopback (ou device si le provider l'exige).
+- **AUTH-15** : OpenAI et OpenRouter utilisent PKCE + loopback ; le device flow reste supporté pour un provider qui l'exige. Aucun provider Copilot built-in en 1.3.
 - **AUTH-16** : `harsnake auth login` PEUT ouvrir le navigateur ; en mode headless il affiche l'URL et lit le code saisi.
 - **AUTH-17** : un token expiré sans refresh valide place le provider en `reauth_required` ; les modèles restent listés mais indisponibles.
 
@@ -127,9 +127,9 @@ models = "dynamic"
 ## 5. Découverte des modèles
 
 - **MODEL-01** : pour un provider `dynamic`, Harsnake interroge `models_url` (ou l'endpoint standard) et récupère **tous les modèles accessibles au credential**.
-- **MODEL-02** : endpoints par API : OpenAI `GET /models`, OpenRouter `/models/user`, OpenCode Go `/models`, Gemini `models.list`, Anthropic catalogue built-in, custom `models_url`.
+- **MODEL-02** : endpoints par API : OpenAI `GET /models`, OpenRouter `/models/user`, OpenCode Go `/models`, DeepSeek `/models`, Mistral `/models`, local/custom `models_url`.
 - **MODEL-03** : un modèle découvert expose au minimum `id`, `name`, `context_window`, `max_output_tokens`, `input`, `reasoning`, `thinking`, `cost` (si disponible).
-- **MODEL-04** : catalogue built-in versionné pour les providers sans endpoint de catalogue (Anthropic) et fallback offline.
+- **MODEL-04** : catalogue built-in versionné pour les métadonnées manquantes et fallback offline.
 - **MODEL-05** : cache `~/.cache/harsnake/models.json`, TTL 24 h, rafraîchi par `harsnake models --refresh` et au changement de credential.
 - **MODEL-06** : au démarrage, aucun appel réseau n'est requis ; le cache sert de fallback.
 - **MODEL-07** : `harsnake models [--provider <id>] [--refresh] [--json]` affiche tous les modèles, groupés par provider.
@@ -174,7 +174,7 @@ xhigh = "xhigh"
 max = "max"
 ```
 
-- **THINK-03** : `off` = pas de paramètre de raisonnement ; si le modèle raisonne toujours, `off` peut être masqué.
+- **THINK-03** : `off` = pas de paramètre de raisonnement ; **pour un modèle always-thinking, `off` est masqué** et n'est pas proposé.
 - **THINK-04** : `minimal` à `high` utilisent la valeur provider par défaut si non mappée ; `xhigh` et `max` sont opt-in et seulement si mappés.
 - **THINK-05 — OpenAI Chat Completions** : `reasoning_effort` (ou `reasoning.effort` selon compat) ; niveaux réellement acceptés par le modèle.
 - **THINK-06 — OpenAI Responses** : `reasoning.effort` + conservation des reasoning items entre les tours.
@@ -189,7 +189,7 @@ max = "max"
 - **THINK-15** : ACP expose `thought_level` avec les options du modèle courant ; changer de modèle renvoie la liste recalculée.
 - **THINK-16** : la compaction utilise `compaction.thinking = "off"` par défaut, surchargeable.
 - **THINK-17** : les budgets sont validés : budget < `max_output_tokens` ; les modèles adaptatifs n'utilisent pas de budget fixe.
-- **THINK-18** : un modèle sans reasoning expose uniquement `off` (ou aucun `thought_level`).
+- **THINK-18** : un modèle sans reasoning expose uniquement `off` (ou aucun `thought_level`) ; un modèle always-thinking n'expose jamais `off`.
 
 ---
 
@@ -307,20 +307,20 @@ harsnake run "..." --cancel-children
 ### 10.1 Providers / modèles
 
 - **TEST13-01** : endpoint `/models` OpenAI mock → tous les modèles listés, pagination.
-- **TEST13-02** : OpenRouter `/models/user`, OpenCode Go `/models`, Gemini `models.list`.
+- **TEST13-02** : OpenRouter `/models/user`, OpenCode Go `/models`, DeepSeek `/models`, Mistral `/models`.
 - **TEST13-03** : cache/offline : pas de réseau au démarrage, refresh explicite.
 - **TEST13-04** : modèle `provider/model`, alias unique, collision d'alias.
 - **TEST13-05** : auth API key env, stockée, commande, priorité.
-- **TEST13-06** : OAuth mock Anthropic/OpenAI (PKCE loopback) et Copilot (device flow), refresh, expiration.
+- **TEST13-06** : OAuth mock OpenAI/OpenRouter (PKCE loopback), refresh, expiration, headless.
 - **TEST13-07** : catalogue built-in + découverte provider fusionnés, overrides, aucune entrée dupliquée.
 
 ### 10.2 Thinking
 
-- **TEST13-07** : mapping des 7 niveaux pour OpenAI, Anthropic adaptive/budget, Gemini, OpenRouter, local.
-- **TEST13-08** : niveaux non supportés absents et rejetés.
+- **TEST13-07** : mapping des 7 niveaux pour OpenAI, OpenRouter, OpenCode Go, DeepSeek, Mistral, local.
+- **TEST13-08** : niveaux non supportés absents et rejetés ; `off` absent pour always-thinking.
 - **TEST13-09** : conservation des signatures/reasoning items sur plusieurs tours.
 - **TEST13-10** : ACP `thought_level` recalculé après changement de modèle.
-- **TEST13-11** : budgets vs `max_tokens` (Anthropic) et erreurs actionnables.
+- **TEST13-11** : budgets vs `max_tokens` et erreurs actionnables.
 
 ### 10.3 Sous-agents
 
@@ -373,7 +373,7 @@ harsnake run "..." --cancel-children
 
 ## 13. Décisions finales
 
-- **OAuth** : Must, providers Anthropic, OpenAI/ChatGPT, GitHub Copilot.
+- **OAuth** : Must, providers OpenAI/ChatGPT et OpenRouter.
 - **Sous-agents** : bloquants + background, cycle de vie complet (`agent_status`, `agent_wait`, `agent_cancel`, `agent_send`, `agent_list`).
 - **Worktree** : Must en 1.3, merge manuel par défaut.
 - **Catalogue** : built-in + découverte provider, fusionnés.
@@ -381,9 +381,8 @@ harsnake run "..." --cancel-children
 
 Points à confirmer à l'implémentation :
 
-1. **Providers built-in** : la liste proposée (OpenAI, Anthropic, Gemini, OpenRouter, OpenCode Go, Copilot, DeepSeek, xAI, Groq, Mistral, local) est-elle la bonne ?
-2. **Thinking** : conserver `off` pour les modèles always-thinking, ou le masquer ?
-3. **Worktree** : merge manuel uniquement, ou commande `agent_merge` en 1.3 ?
+1. **Merge worktree** : merge manuel uniquement, ou commande `agent_apply` en 1.3 ?
+2. **Providers custom** : Anthropic/Gemini restent-ils supportés uniquement comme endpoints custom, ou faut-il les remettre built-in plus tard ?
 
 ---
 

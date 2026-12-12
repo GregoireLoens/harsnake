@@ -83,7 +83,7 @@ Implémenté et testé :
 - outils Core (read/write/edit/glob/grep…) + permissions ACP, refus converti en tool error sans couper le turn ;
 - `shell` via terminal ACP (fallback local) ;
 - `webfetch` opt-in via `tools.web.enabled`, avec permission `webfetch` et fetch Core borné ;
-- MCP stdio/HTTP via passerelle lazy `mcp.list` / `mcp.describe` / `mcp.call`, allowlist `mcp.allow`, serveurs locaux `mcp.servers`, connexion au premier usage (testé) ;
+- MCP stdio/HTTP via passerelle lazy `mcp.list` / `mcp.describe` / `mcp.call`, `resources` / `read_resource` / `prompts` / `prompt`, allowlist `mcp.allow`, serveurs locaux `mcp.servers`, connexion au premier usage (testé) ;
 - sous-agents via l’outil Core `subagent` (testé) ;
 - skills explicites et découverte `<cwd>/.harsnake/skills/`, chargées par l’outil `skill` (testé) ;
 - Code Mode opt-in via `codemode.enabled` : mode full Core (`path`, `Bun.file`/`Bun.write`/`Bun.Glob`, REPL persistant, `timeout`/`background`) avec catalogue filtré, testé ; `codemode.agents` active en plus `agent()`/`llm()` dans les scripts (testé) ;
@@ -96,7 +96,7 @@ Implémenté et testé :
 - reprise après `kill -9`, replay des tool calls, pagination `session/list`, backup/restore (testés) ;
 - sécurité : redaction des logs, fichier de log rotatif, permissions DB/config, contrôle `external_directory`, symlinks, blocage `sudo`/commandes destructives (testés) ;
 - diagnostics `harsnake doctor` et `harsnake debug config|db|tokens`, CLI `--log-level`/`--model` (testés) ;
-- tests : `test/*.test.ts` (43 tests), dont graphe lean, Code Mode full/agents, Paseo, fork, webfetch, image, skills, commandes, modèle, MCP lazy/HTTP/allowlist, crash, backup, sécurité, ledger, logger et CLI.
+- tests : `test/*.test.ts` (44 tests), dont graphe lean, Code Mode full/agents, Paseo, fork, webfetch, image, skills, commandes, modèle, MCP lazy/HTTP/allowlist, crash, backup, sécurité, ledger, logger et CLI.
 
 Optimisation v2 :
 

@@ -43,6 +43,14 @@ function parseSkillFile(text: string): { name?: string; description?: string; au
   }
 }
 
+function modelRef(model?: string): { providerID: string; id: string; variant?: string } | undefined {
+  if (!model) return undefined
+  const [providerID, tail] = model.split("/")
+  const [id, variant] = (tail ?? "").split("#")
+  if (!providerID || !id) return undefined
+  return { providerID, id, variant }
+}
+
 function inside(root: string, target: string): boolean {
   const rel = relative(root, target)
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))
@@ -97,6 +105,7 @@ export class CoreHost {
     private readonly codemode: boolean,
     private readonly web: boolean,
     private readonly profile: "lean" | "full",
+    private readonly defaultModel: { providerID: string; id: string; variant?: string } | undefined,
     private readonly modelContext: LoadedConfig["modelContext"],
     private readonly shell: LoadedConfig["shell"],
     private readonly mcpConfig: LoadedConfig["mcp"],
@@ -163,6 +172,7 @@ export class CoreHost {
       options.config.codemode,
       options.config.web,
       options.config.profile,
+      modelRef(options.config.model),
       options.config.modelContext,
       options.config.shell!,
       options.config.mcp,
@@ -176,7 +186,7 @@ export class CoreHost {
       this.session.create({
         location: { directory: input.cwd },
         title: input.title,
-        model: input.model,
+        model: input.model ?? this.defaultModel,
         agent: input.agent,
         permissions: [
           ...(this.codemode ? [] : [{ action: "execute", resource: "*", effect: "deny" }]),

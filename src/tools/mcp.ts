@@ -3,11 +3,17 @@ import { Error as ToolError } from "@opencode/schema/tool"
 import { Permission } from "@opencode/core/permission"
 
 const Input = Schema.Struct({
-  action: Schema.Literals(["list", "describe", "call"]).annotate({
-    description: "list servers and tools, describe one tool schema, or call one tool",
+  action: Schema.Literals(["list", "describe", "call", "resources", "read_resource", "prompts", "prompt"]).annotate({
+    description:
+      "list/describe/call tools, list resources, read a resource, list prompts, or get a prompt",
   }),
   server: Schema.optional(Schema.String).annotate({ description: "MCP server name" }),
   tool: Schema.optional(Schema.String).annotate({ description: "MCP tool name" }),
+  uri: Schema.optional(Schema.String).annotate({ description: "MCP resource URI" }),
+  prompt: Schema.optional(Schema.String).annotate({ description: "MCP prompt name" }),
+  arguments: Schema.optional(Schema.Record(Schema.String, Schema.String)).annotate({
+    description: "Arguments for action=prompt",
+  }),
   input: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
     description: "Arguments for action=call",
   }),
@@ -48,7 +54,15 @@ export function makeMcpTool(
           throw new ToolError({ message: `MCP tool is not allowed: ${input.server}${input.tool ? `/${input.tool}` : ""}` })
         }
         const permission = yield* Permission.Service
-        const resource = input.server ? (input.tool ? `${input.server}/${input.tool}` : input.server) : "*"
+        const resource = input.server
+          ? input.tool
+            ? `${input.server}/${input.tool}`
+            : input.uri
+              ? `${input.server}/${input.uri}`
+              : input.prompt
+                ? `${input.server}/${input.prompt}`
+                : input.server
+          : "*"
         yield* permission
           .assert({
             action: "mcp",
@@ -125,6 +139,48 @@ export function makeMcpTool(
                 }),
               },
             ],
+          }
+        }
+
+        if (input.action === "resources") {
+          if (input.server) yield* ensure(input.server)
+          const resources = input.server ? yield* mcp.resources(input.server) : yield* mcp.resourceCatalog()
+          return {
+            content: [{ type: "text" as const, text: text(resources) }],
+            metadata: { server: input.server },
+          }
+        }
+
+        if (input.action === "read_resource") {
+          if (!input.server || !input.uri) throw new ToolError({ message: "read_resource requires server and uri" })
+          yield* ensure(input.server)
+          const resource = yield* mcp.readResource({ server: input.server, uri: input.uri })
+          return {
+            content: [{ type: "text" as const, text: text(resource) }],
+            metadata: { server: input.server, uri: input.uri },
+          }
+        }
+
+        if (input.action === "prompts") {
+          if (input.server) yield* ensure(input.server)
+          const prompts = yield* mcp.prompts()
+          return {
+            content: [{ type: "text" as const, text: text(prompts) }],
+            metadata: { server: input.server },
+          }
+        }
+
+        if (input.action === "prompt") {
+          if (!input.server || !input.prompt) throw new ToolError({ message: "prompt requires server and prompt" })
+          yield* ensure(input.server)
+          const result = yield* mcp.prompt({
+            server: input.server,
+            name: input.prompt,
+            args: input.arguments ?? {},
+          })
+          return {
+            content: [{ type: "text" as const, text: text(result) }],
+            metadata: { server: input.server, prompt: input.prompt },
           }
         }
 

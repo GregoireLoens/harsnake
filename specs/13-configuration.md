@@ -133,6 +133,7 @@ Les permissions et les providers sont **fusionnés** ; les scalaires sont rempla
 | --- | --- | --- |
 | `tools.shell.mode` | `auto`, `client`, `local` | `auto` |
 | `tools.fs.mode` | `local`, `client` | `local` |
+| `tools.web.enabled` | booléen | `false` |
 
 - `auto` : terminal ACP si `clientCapabilities.terminal === true`, sinon local.
 - `client` : force ACP (erreur si non supporté).

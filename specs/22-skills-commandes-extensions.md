@@ -191,12 +191,10 @@ entrées `timeout`/`background`. Le catalogue reste limité aux outils Harsnake
 
 ### 5.1 `webfetch`
 
-- permission `network` ;
-- HTTPS seulement ;
-- taille max 5 Mio ;
-- timeout 30 s ;
-- pas de redirection cross-host sans validation ;
-- contenu traité comme non fiable.
+- permission `webfetch` (classe réseau) ;
+- HTTPS/HTTP via l'outil Core, taille bornée et timeout ;
+- redirections contrôlées, contenu traité comme non fiable ;
+- désactivé par défaut.
 
 ### 5.2 `websearch`
 
@@ -207,7 +205,8 @@ entrées `timeout`/`background`. Le catalogue reste limité aux outils Harsnake
 
 ### 5.3 Activation
 
-Désactivé au MVP. Activer seulement si le modèle en a besoin.
+`webfetch` : `tools.web.enabled: true` ou `HARSNAKE_WEB=1` (implémenté).
+`websearch` : phase 2, désactivé par défaut.
 
 ## 6. Images et médias
 

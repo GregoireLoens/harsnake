@@ -402,13 +402,14 @@ Passerelle unique vers les outils MCP, pour éviter d'injecter tous les schémas
 
 `MCP_NOT_FOUND`, `MCP_TOOL_NOT_FOUND`, `MCP_TIMEOUT`, `MCP_ERROR`, `PERMISSION_DENIED`.
 
-## 10. Outils désactivés au MVP
+## 10. Outils désactivés par défaut
+
+`webfetch` est opt-in via `tools.web.enabled` (permission `webfetch`, fetch Core borné).
 
 | Outil | Raison |
 | --- | --- |
 | `question` | UI ACP elicitation non garantie |
 | `todowrite` | pas d'UI dédiée |
-| `webfetch` | réseau non essentiel |
 | `websearch` | provider externe |
 | `generate_image` / `generate_video` | média lourd |
 | `artifact_*` | hors périmètre |

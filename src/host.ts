@@ -52,6 +52,7 @@ export class CoreHost {
     private readonly instances: any,
     private readonly scope: Scope.Closeable,
     private readonly codemode: boolean,
+    private readonly web: boolean,
     private readonly profile: "lean" | "full",
     private readonly log: Logger,
   ) {}
@@ -99,7 +100,17 @@ export class CoreHost {
     const instances = await runtime.runPromise(InstanceService)
     const scope = await Effect.runPromise(Scope.make())
     options.log.info("core host ready", { database: options.config.databasePath, profile: options.config.profile })
-    return new CoreHost(runtime, session, bus, instances, scope, options.config.codemode, options.config.profile, options.log)
+    return new CoreHost(
+      runtime,
+      session,
+      bus,
+      instances,
+      scope,
+      options.config.codemode,
+      options.config.web,
+      options.config.profile,
+      options.log,
+    )
   }
 
   async createSession(input: CreateSessionInput): Promise<any> {
@@ -165,6 +176,7 @@ export class CoreHost {
   async installShell(session: any, client: any): Promise<void> {
     const log = this.log
     const codemode = this.codemode
+    const web = this.web
     const lean = this.profile === "lean"
     const effect = Effect.gen(function* () {
       const tools = yield* ToolService
@@ -173,8 +185,13 @@ export class CoreHost {
         yield* Effect.sleep("50 millis")
       }
       const keep = new Set(["read", "write", "edit", "glob", "grep", "shell", "mcp", "subagent", "skill"])
+      if (web) keep.add("webfetch")
       yield* tools.transform((editor: any) => {
         for (const tool of editor.list()) {
+          if (tool.name === "webfetch" && !web) {
+            editor.remove(tool.id)
+            continue
+          }
           const duplicate = tool.name === "read" && tool.id !== "read"
           if (lean && (!keep.has(tool.name) || duplicate)) {
             editor.remove(tool.id)
@@ -192,6 +209,7 @@ export class CoreHost {
         log.debug("mvp tools installed", {
           profile: lean ? "lean" : "full",
           codemode,
+          web,
           tools: editor.list().map((tool: any) => tool.name),
         })
       })

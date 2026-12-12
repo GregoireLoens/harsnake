@@ -112,7 +112,7 @@ export type Harness = {
   stop: () => Promise<void>
 }
 
-export function spawnHarness(config: any, options: { dir?: string; db?: string; logLevel?: string } = {}): Harness {
+export function spawnHarness(config: any, options: { dir?: string; db?: string; logLevel?: string; env?: Record<string, string> } = {}): Harness {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), "harsnake-test-"))
   const db = options.db ?? join(dir, "harsnake.db")
   mkdirSync(join(dir, ".harsnake"), { recursive: true })
@@ -123,6 +123,7 @@ export function spawnHarness(config: any, options: { dir?: string; db?: string; 
       HARSNAKE_CONFIG_CONTENT: JSON.stringify(config),
       HARSNAKE_DB: db,
       HARSNAKE_LOG_LEVEL: options.logLevel ?? "error",
+      ...options.env,
     },
     stdio: ["pipe", "pipe", "inherit"],
   })

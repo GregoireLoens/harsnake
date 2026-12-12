@@ -113,7 +113,7 @@ npm test
 npm run typecheck
 ```
 
-The suite (19 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, image prompt blocks, tool calls + permissions, skills, ACP terminal shell, opt-in `webfetch`, MCP lazy gateway, subagents, full Code Mode (path/Bun/REPL), Code Mode agents (`llm()`), core-lean graph replacements, session fork, cancellation, restart/load replay, list/delete, token usage, and config merging. It also drives a real Paseo 0.18.2 daemon with Harsnake as a custom ACP provider (`initialize`, `session/new`, prompt, permissions, terminal); that test is skipped when Paseo 0.18.2 is not installed.
+The suite (21 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, image prompt blocks, tool calls + permissions with rejection, skills, ACP terminal shell and local fallback, opt-in `webfetch`, MCP lazy gateway, subagents, full Code Mode (path/Bun/REPL), Code Mode agents (`llm()`), core-lean graph replacements, session fork, cancellation, restart/load replay, list/delete, token usage, and config merging. It also drives a real Paseo 0.18.2 daemon with Harsnake as a custom ACP provider (`initialize`, `session/new`, prompt, permissions, terminal); that test is skipped when Paseo 0.18.2 is not installed.
 
 ## Architecture
 

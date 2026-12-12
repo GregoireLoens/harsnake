@@ -192,7 +192,7 @@ Attendu : les cinq méthodes.
 - [ ] Vérifier la taille de sortie.
 - [ ] Vérifier `terminal/kill` sur timeout.
 - [x] Vérifier `fs` local.
-- [ ] Vérifier le fallback local sans terminal.
+- [x] Vérifier le fallback local sans terminal.
 - [ ] Mettre à jour `03-acp.md`, `07-tools-reference.md`, `13-configuration.md`.
 
 Test automatisé : `test/acp-paseo.test.ts` démarre un daemon Paseo 0.18.2 dans un home

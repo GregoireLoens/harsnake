@@ -81,6 +81,7 @@ function promptText(params: any): { text: string; files: any[] } {
 
 export class AcpServer {
   private readonly sessions = new Map<string, SessionState>()
+  private clientCapabilities: any = {}
 
   constructor(
     private readonly host: CoreHost,
@@ -99,6 +100,7 @@ export class AcpServer {
 
   private register(app: any): void {
     app.onRequest(methods.agent.initialize, async (ctx: any) => {
+      this.clientCapabilities = ctx.params?.clientCapabilities ?? {}
       this.log.info("acp initialize", { client: ctx.params?.clientInfo })
       return {
         protocolVersion: 1,
@@ -129,7 +131,7 @@ export class AcpServer {
         throw RequestError.invalidParams({ cwd }, "cwd must be an absolute path")
       }
       const info = await this.host.createSession({ cwd, title: "New session" })
-      await this.host.installShell(info, ctx.client).catch((error) => {
+      await this.host.installShell(info, ctx.client, this.clientCapabilities?.terminal === true).catch((error) => {
         this.log.warn("shell tool installation failed", { error: String(error) })
       })
       await this.host.installMcp(info, ctx.params.mcpServers ?? []).catch((error) => {
@@ -163,7 +165,7 @@ export class AcpServer {
 
     app.onRequest(methods.agent.session.load, async (ctx: any) => {
       const state = await this.attach(ctx.params.sessionId, ctx.params.cwd, ctx.params)
-      await this.host.installShell(state.info, ctx.client).catch((error) => {
+      await this.host.installShell(state.info, ctx.client, this.clientCapabilities?.terminal === true).catch((error) => {
         this.log.warn("shell tool installation failed", { error: String(error) })
       })
       await this.host.installMcp(state.info, ctx.params.mcpServers ?? []).catch((error) => {
@@ -175,7 +177,7 @@ export class AcpServer {
 
     app.onRequest(methods.agent.session.resume, async (ctx: any) => {
       const state = await this.attach(ctx.params.sessionId, ctx.params.cwd, ctx.params)
-      await this.host.installShell(state.info, ctx.client).catch((error) => {
+      await this.host.installShell(state.info, ctx.client, this.clientCapabilities?.terminal === true).catch((error) => {
         this.log.warn("shell tool installation failed", { error: String(error) })
       })
       await this.host.installMcp(state.info, ctx.params.mcpServers ?? []).catch((error) => {
@@ -216,7 +218,7 @@ export class AcpServer {
       }
       const info = await this.host.fork(ctx.params.sessionId, ctx.params.messageID ?? ctx.params.before)
       const cwd = info.location?.directory ?? ctx.params.cwd
-      await this.host.installShell(info, ctx.client).catch((error) => {
+      await this.host.installShell(info, ctx.client, this.clientCapabilities?.terminal === true).catch((error) => {
         this.log.warn("shell tool installation failed", { error: String(error) })
       })
       await this.host.installMcp(info, ctx.params.mcpServers ?? []).catch((error) => {
@@ -520,10 +522,17 @@ export class AcpServer {
         const optionId = response.outcome.optionId
         reply = optionId === "always" ? "always" : optionId === "once" ? "once" : "reject"
       }
-      await this.host.permissionReply(state.info, data.id, reply)
+      await this.host.permissionReply(
+        state.info,
+        data.id,
+        reply,
+        reply === "reject" ? "The user declined this tool call" : undefined,
+      )
     } catch (error) {
       this.log.warn("permission failed", { sessionID: state.id, error: String(error) })
-      await this.host.permissionReply(state.info, data.id, "reject").catch(() => {})
+      await this.host
+        .permissionReply(state.info, data.id, "reject", "The user declined this tool call")
+        .catch(() => {})
     }
   }
 

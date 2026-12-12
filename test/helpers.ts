@@ -150,7 +150,7 @@ export function spawnHarness(config: any, options: { dir?: string; db?: string; 
   }
 }
 
-export function acpClient(name: string) {
+export function acpClient(name: string, options: { permission?: "once" | "reject" } = {}) {
   const updates: any[] = []
   const permissions: any[] = []
   const app = client({ name })
@@ -159,7 +159,7 @@ export function acpClient(name: string) {
   })
   app.onRequest(methods.client.session.requestPermission, async (ctx: any) => {
     permissions.push(ctx.params.toolCall)
-    return { outcome: { outcome: "selected", optionId: "once" } }
+    return { outcome: { outcome: "selected", optionId: options.permission ?? "once" } }
   })
   return { app, updates, permissions }
 }

@@ -57,7 +57,7 @@ async function runLocal(command: string, cwd: string, timeoutMs: number): Promis
   })
 }
 
-export function makeShellTool(client: any, options: { codemode?: boolean } = {}) {
+export function makeShellTool(client: any, options: { codemode?: boolean; terminal?: boolean } = {}) {
   return {
     name: "shell",
     description:
@@ -88,7 +88,8 @@ export function makeShellTool(client: any, options: { codemode?: boolean } = {})
           try: async () => {
           const cwd = input.cwd ?? process.cwd()
           const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 120_000, 1_000), 600_000)
-          const terminalCapable = client && typeof client.createTerminal === "function"
+          const terminalCapable =
+            options.terminal !== false && client && typeof client.createTerminal === "function"
           if (terminalCapable) {
             const shell = shellCommand()
             const handle = await client.createTerminal({

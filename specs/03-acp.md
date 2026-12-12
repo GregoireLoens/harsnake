@@ -569,13 +569,13 @@ Paseo DOIT pouvoir :
 
 ### Checklist de test Paseo
 
-- [ ] Un prompt texte simple.
+- [x] Un prompt texte simple.
 - [ ] Un prompt avec image.
 - [ ] Un prompt avec `@fichier` / resource link.
 - [ ] Un outil `read`.
-- [ ] Un outil `edit` avec permission.
+- [x] Un outil `edit` avec permission.
 - [ ] Un refus de permission.
-- [ ] Un `shell` via `terminal/create` + `wait_for_exit` + `output`.
+- [x] Un `shell` via `terminal/create` + `wait_for_exit` + `output`.
 - [ ] Un `shell` timeout avec `terminal/kill`.
 - [ ] Un `shell` long annulé.
 - [ ] Le fallback local sans terminal.

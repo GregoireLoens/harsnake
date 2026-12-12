@@ -173,7 +173,7 @@ export class CoreHost {
     await this.runtime.runPromise(this.session.switchModel({ sessionID, model }))
   }
 
-  async installShell(session: any, client: any): Promise<void> {
+  async installShell(session: any, client: any, terminal = true): Promise<void> {
     const log = this.log
     const codemode = this.codemode
     const web = this.web
@@ -205,7 +205,7 @@ export class CoreHost {
         }
         const existing = editor.list().find((tool: any) => tool.name === "shell")
         if (existing) editor.remove(existing.id)
-        editor.add(makeShellTool(client, { codemode }))
+        editor.add(makeShellTool(client, { codemode, terminal }))
         log.debug("mvp tools installed", {
           profile: lean ? "lean" : "full",
           codemode,

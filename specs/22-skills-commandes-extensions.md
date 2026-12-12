@@ -178,8 +178,8 @@ Un outil `execute` permet au modèle d'écrire un programme qui appelle les outi
 `experimental.full_codemode` et `experimental.codemode_repl`. Les scripts disposent
 de `path`, `Bun.file`/`Bun.write`/`Bun.Glob`, d'un REPL persistant par session, et des
 entrées `timeout`/`background`. Le catalogue reste limité aux outils Harsnake
-(`read`, `write`, `edit`, `glob`, `grep`, `shell`, `mcp`). `codemode_agents` reste
-désactivé.
+(`read`, `write`, `edit`, `glob`, `grep`, `shell`, `mcp`). `codemode.agents` active
+`agent()`/`llm()` dans les scripts (`experimental.codemode_agents`).
 
 ### 4.4 Activation
 

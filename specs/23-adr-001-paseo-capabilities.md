@@ -188,7 +188,7 @@ Attendu : les cinq méthodes.
 ## 8. Suites
 
 - [x] Tester `terminal/create` + `wait_for_exit` + `output` avec Paseo.
-- [x] Vérifier le code de sortie.
+- [ ] Vérifier le code de sortie de façon stable dans les logs Paseo.
 - [ ] Vérifier la taille de sortie.
 - [ ] Vérifier `terminal/kill` sur timeout.
 - [x] Vérifier `fs` local.

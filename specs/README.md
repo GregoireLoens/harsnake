@@ -83,16 +83,15 @@ Implémenté et testé :
 - `shell` via terminal ACP (fallback local) ;
 - MCP stdio/HTTP via passerelle lazy `mcp.list` / `mcp.describe` / `mcp.call` ;
 - sous-agents via l’outil Core `subagent` (testé) ;
-- Code Mode opt-in via `codemode.enabled` : mode full Core (`path`, `Bun.file`/`Bun.write`/`Bun.Glob`, REPL persistant, `timeout`/`background`) avec catalogue filtré, testé ;
+- Code Mode opt-in via `codemode.enabled` : mode full Core (`path`, `Bun.file`/`Bun.write`/`Bun.Glob`, REPL persistant, `timeout`/`background`) avec catalogue filtré, testé ; `codemode.agents` active en plus `agent()`/`llm()` dans les scripts (testé) ;
 - profil `core.profile: "lean"` : watchers désactivés, tools élagués, dépendances directes réduites, et remplacement réel des nœuds optionnels du graphe Location (`Artifact`, `Generate`, `Voice`, `UsageLimits`, `WebSearch`, `Reference`, `Form`, `Rpc`, `WorktreeStrategies`, `McpTool`) via un patch minimal de Core ;
 - intégration Paseo 0.18.2 automatisée : daemon réel, provider ACP `harsnake-test`, `initialize`, `session/new`, prompt, permissions et terminal (testé, ignoré si Paseo absent) ;
 - usage tokens dans `_meta["harsnake/usage"]` et `token.ledger` ;
-- tests : `test/*.test.ts` (14 tests), dont un test du graphe lean en runtime, un test Code Mode full et un test Paseo.
+- tests : `test/*.test.ts` (15 tests), dont un test du graphe lean en runtime, un test Code Mode full, un test Code Mode agents et un test Paseo.
 
 Écarts connus du MVP :
 
 - `session/fork` n'existe pas dans ACP v1 stable ;
-- `codemode_agents` (`agent()`/`llm()` dans les scripts) reste désactivé ;
 - pas de web, images, skills UI ;
 - le bundle npm `@opencode/core` contient encore les modules remplacés : le graphe ne les boote plus, mais un build Core tree-shaké demanderait un fork complet.
 

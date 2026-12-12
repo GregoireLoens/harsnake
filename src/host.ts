@@ -39,6 +39,7 @@ function coreConfigContent(config: LoadedConfig): string | undefined {
     ...(parsed.experimental ?? {}),
     full_codemode: true,
     codemode_repl: true,
+    ...(config.codemodeAgents ? { codemode_agents: true } : {}),
   }
   return JSON.stringify(parsed)
 }

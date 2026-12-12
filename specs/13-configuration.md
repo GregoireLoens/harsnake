@@ -140,6 +140,17 @@ Les permissions et les providers sont **fusionnés** ; les scalaires sont rempla
 
 Paseo 0.18.2 annonce `terminal: true` et `fs.*: false` (ADR-001). Le défaut effectif est donc : **shell client, FS local**.
 
+### 3.2 Code Mode
+
+| Champ | Valeurs | Défaut |
+| --- | --- | --- |
+| `codemode.enabled` | booléen | `false` |
+| `codemode.agents` | booléen | `false` |
+
+- `enabled` active le mode full Core : `path`, `Bun`, REPL persistant, `timeout`/`background`.
+- `agents` active `agent()`/`llm()` dans les scripts ; il exige `codemode.enabled`.
+- Variables : `HARSNAKE_CODEMODE`, `HARSNAKE_CODEMODE_AGENTS`.
+
 ## 4. Providers
 
 ### 4.1 Champs

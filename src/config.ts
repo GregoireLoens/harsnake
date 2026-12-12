@@ -10,6 +10,7 @@ export type LoadedConfig = {
   logLevel: "error" | "warn" | "info" | "debug" | "trace"
   logFormat: "text" | "json"
   codemode: boolean
+  codemodeAgents: boolean
   profile: "lean" | "full"
 }
 
@@ -95,9 +96,12 @@ export function loadConfig(): LoadedConfig {
   const logLevel = (env("HARSNAKE_LOG_LEVEL") ?? merged?.logging?.level ?? "info") as LoadedConfig["logLevel"]
   const logFormat = (env("HARSNAKE_LOG_FORMAT") ?? merged?.logging?.format ?? "text") as LoadedConfig["logFormat"]
   const codemode = env("HARSNAKE_CODEMODE") ? env("HARSNAKE_CODEMODE") !== "0" : merged?.codemode?.enabled === true
+  const codemodeAgents = env("HARSNAKE_CODEMODE_AGENTS")
+    ? env("HARSNAKE_CODEMODE_AGENTS") !== "0"
+    : merged?.codemode?.agents === true
   const profile = (env("HARSNAKE_PROFILE") ?? merged?.core?.profile ?? "lean") as LoadedConfig["profile"]
 
-  return { content, file, databasePath, logLevel, logFormat, codemode, profile }
+  return { content, file, databasePath, logLevel, logFormat, codemode, codemodeAgents, profile }
 }
 
 export function ensureParent(path: string): void {

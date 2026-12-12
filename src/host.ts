@@ -244,8 +244,13 @@ export class CoreHost {
         Effect.provideService(Scope.Scope, this.scope)(this.instances.provide(session)(effect)) as any,
       )
       .catch(() => [] as any[])
-    if (Array.isArray(models) && models.length > 0) return models
-    return this.configModels
+    const merged = new Map<string, any>()
+    for (const model of this.configModels) merged.set(`${model.providerID}/${model.id}`, model)
+    for (const model of Array.isArray(models) ? models : []) {
+      const key = `${model.providerID}/${model.id}`
+      merged.set(key, { ...(merged.get(key) ?? {}), ...model })
+    }
+    return Array.from(merged.values())
   }
 
   async contextUsage(session: any): Promise<any | undefined> {

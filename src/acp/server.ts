@@ -214,6 +214,45 @@ export class AcpServer {
       return {}
     })
 
+    // ACP v1 has no stable fork method; Harsnake exposes the spec's session/fork
+    // extension over the same ACP channel.
+    app.onRequest("session/fork", (params: any) => params ?? {}, async (ctx: any) => {
+      if (typeof ctx.params?.sessionId !== "string") {
+        throw RequestError.invalidParams(ctx.params, "sessionId is required")
+      }
+      const info = await this.host.fork(ctx.params.sessionId, ctx.params.messageID ?? ctx.params.before)
+      const cwd = info.location?.directory ?? ctx.params.cwd
+      await this.host.installShell(info, ctx.client).catch((error) => {
+        this.log.warn("shell tool installation failed", { error: String(error) })
+      })
+      await this.host.installMcp(info, ctx.params.mcpServers ?? []).catch((error) => {
+        this.log.warn("mcp installation failed", { error: String(error) })
+      })
+      const state: SessionState = {
+        id: info.id,
+        cwd,
+        info,
+        mcpServers: ctx.params.mcpServers ?? [],
+        additionalDirectories: ctx.params.additionalDirectories ?? [],
+        capabilities: ctx.params,
+        toolNames: new Map(),
+        toolInputs: new Map(),
+      }
+      this.sessions.set(info.id, state)
+      this.log.info("acp session fork", { sessionID: info.id, parent: ctx.params.sessionId })
+      return {
+        sessionId: info.id,
+        modes: {
+          currentModeId: info.agent ?? "build",
+          availableModes: [
+            { id: "build", name: "Build", description: "Default coding agent" },
+            { id: "plan", name: "Plan", description: "Plan before editing" },
+            { id: "explore", name: "Explore", description: "Read-only exploration" },
+          ],
+        },
+      }
+    })
+
     app.onRequest(methods.agent.session.close, async (ctx: any) => {
       const state = this.sessions.get(ctx.params.sessionId)
       if (state?.unsubscribe) await state.unsubscribe()

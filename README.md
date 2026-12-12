@@ -6,7 +6,7 @@ ACP-first personal coding harness built on OpenCode Core. No HTTP server, no TUI
 
 ## What works
 
-- `harsnake acp` — ACP stdio server (`initialize`, `session/new`, `load`, `list`, `resume`, `prompt`, `cancel`, `close`, `delete`, `set_mode`, `set_config_option`).
+- `harsnake acp` — ACP stdio server (`initialize`, `session/new`, `load`, `list`, `resume`, `prompt`, `cancel`, `close`, `delete`, `fork`, `set_mode`, `set_config_option`).
 - Durable sessions on OpenCode Core/SQLite, including `session/load` replay and resume after a process restart.
 - OpenAI-compatible providers (vLLM, Ollama, llama.cpp, LM Studio, DeepSeek, Qwen, GLM, OpenRouter, Together, Fireworks, Groq…).
 - `core.profile: "lean"` by default: watchers disabled, lean tool pruning, optional MCP/Code Mode; the Location graph replaces unused optional nodes (artifacts, generation, voice, web search, forms, RPC, worktrees, direct MCP tools); `full` restores the unpruned graph and tool registry.
@@ -110,7 +110,7 @@ npm test
 npm run typecheck
 ```
 
-The suite (15 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP lazy gateway, subagents, full Code Mode (path/Bun/REPL), Code Mode agents (`llm()`), core-lean graph replacements, cancellation, restart/load replay, list/delete, token usage, and config merging. It also drives a real Paseo 0.18.2 daemon with Harsnake as a custom ACP provider (`initialize`, `session/new`, prompt, permissions, terminal); that test is skipped when Paseo 0.18.2 is not installed.
+The suite (16 tests) spawns real ACP child processes against a fake OpenAI-compatible provider and covers text streaming, tool calls + permissions, ACP terminal shell, MCP lazy gateway, subagents, full Code Mode (path/Bun/REPL), Code Mode agents (`llm()`), core-lean graph replacements, session fork, cancellation, restart/load replay, list/delete, token usage, and config merging. It also drives a real Paseo 0.18.2 daemon with Harsnake as a custom ACP provider (`initialize`, `session/new`, prompt, permissions, terminal); that test is skipped when Paseo 0.18.2 is not installed.
 
 ## Architecture
 
@@ -138,7 +138,7 @@ in every Location instance. The three-line Core patch is vendored under
 
 - The lean graph replaces optional Location nodes, but the `@opencode/core` npm package still ships their modules; a tree-shaken Core build would require a full source fork/build.
 - No web / image generation / skills UI yet; Core subagents work through the `subagent` tool.
-- No `session/fork` (not in ACP v1 stable).
+- `session/fork` is a Harsnake ACP extension (ACP v1 has no stable fork method); clients that do not call it are unaffected.
 - MCP resources/prompts/OAuth are not exposed.
 - One process per agent; multi-session sharing the same `cwd` shares a Core instance.
 

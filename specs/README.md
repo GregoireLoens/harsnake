@@ -76,8 +76,8 @@ Harsnake est un agent de codage lancé par un client ACP (Paseo en priorité). I
 
 Implémenté et testé :
 
-- ACP stdio (`initialize`, `session/new`, `load`, `list`, `resume`, `prompt`, `cancel`, `close`, `delete`, `set_mode`, `set_config_option`) ;
-- sessions Core/SQLite, reprise après redémarrage, replay `session/load` ;
+- ACP stdio (`initialize`, `session/new`, `load`, `list`, `resume`, `prompt`, `cancel`, `close`, `delete`, `fork`, `set_mode`, `set_config_option`) ;
+- sessions Core/SQLite, reprise après redémarrage, replay `session/load`, fork `session/fork` (extension ACP Harsnake) ;
 - provider OpenAI-compatible (faux provider dans les tests, vrai provider via config) ;
 - outils Core (read/write/edit/glob/grep…) + permissions ACP ;
 - `shell` via terminal ACP (fallback local) ;
@@ -87,11 +87,10 @@ Implémenté et testé :
 - profil `core.profile: "lean"` : watchers désactivés, tools élagués, dépendances directes réduites, et remplacement réel des nœuds optionnels du graphe Location (`Artifact`, `Generate`, `Voice`, `UsageLimits`, `WebSearch`, `Reference`, `Form`, `Rpc`, `WorktreeStrategies`, `McpTool`) via un patch minimal de Core ;
 - intégration Paseo 0.18.2 automatisée : daemon réel, provider ACP `harsnake-test`, `initialize`, `session/new`, prompt, permissions et terminal (testé, ignoré si Paseo absent) ;
 - usage tokens dans `_meta["harsnake/usage"]` et `token.ledger` ;
-- tests : `test/*.test.ts` (15 tests), dont un test du graphe lean en runtime, un test Code Mode full, un test Code Mode agents et un test Paseo.
+- tests : `test/*.test.ts` (16 tests), dont un test du graphe lean en runtime, un test Code Mode full, un test Code Mode agents, un test fork et un test Paseo.
 
 Écarts connus du MVP :
 
-- `session/fork` n'existe pas dans ACP v1 stable ;
 - pas de web, images, skills UI ;
 - le bundle npm `@opencode/core` contient encore les modules remplacés : le graphe ne les boote plus, mais un build Core tree-shaké demanderait un fork complet.
 

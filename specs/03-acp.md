@@ -297,6 +297,9 @@ Supprime la session et ses données :
 - retourne `sessionId` et options ;
 - le fork ne copie pas les jobs en cours.
 
+État : implémenté comme extension ACP Harsnake (`session/fork`), absente d'ACP v1
+stable. Accepte `messageID`/`before` pour le point de fork.
+
 ### 3.11 `session/set_mode`
 
 **Requête** :

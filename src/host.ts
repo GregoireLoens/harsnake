@@ -142,8 +142,8 @@ export class CoreHost {
     return await this.runtime.runPromise(this.session.list(input))
   }
 
-  async fork(sessionID: string): Promise<any> {
-    return await this.runtime.runPromise(this.session.fork({ sessionID }))
+  async fork(sessionID: string, before?: string): Promise<any> {
+    return await this.runtime.runPromise(this.session.fork({ sessionID, before }))
   }
 
   async remove(sessionID: string): Promise<void> {
